@@ -1,0 +1,15 @@
+[package]
+name = "argus-io"
+description = "Scenario files, CCSDS, Parquet, replay files, reports and the data manifest."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argus-core = { path = "../argus-core" }
