@@ -1,0 +1,206 @@
+# Argus — Product Specification
+
+**Status:** accepted (2026-11-27)
+**Scope:** whole product, milestones M0–M7
+
+Argus is a simulator of a ground-based space surveillance network (SSN):
+radars and optical telescopes that observe Earth-orbiting objects, produce
+measurements, determine orbits and maintain a catalog. It is built in Rust
+as a portfolio project whose primary purpose is to demonstrate software
+engineering — architecture, determinism, testing, performance, delivery —
+on a realistic aerospace problem.
+
+Decisions behind this specification are recorded in [`adr/`](adr/).
+
+## 1. Goals
+
+1. Answer network-design questions such as *"what does an extra radar in
+   Australia buy us?"* with measurable metrics.
+2. Close the full loop: **network → measurements → orbit determination →
+   catalog quality**, including discovery of uncatalogued objects.
+3. Be visibly excellent engineering: clear crate boundaries enforced in CI,
+   bit-reproducible runs, a validation report, benchmarks with targets,
+   cross-platform releases and a browser demo.
+
+### Non-goals
+
+- High-fidelity astrodynamics research. Physics is deliberately moderate and
+  pluggable behind traits; mature libraries are used wherever they exist.
+- Multi-hypothesis tracking (MHT), PHD filters and other research-grade data
+  association. Mentioned as a natural next step only.
+- Publishing crates to crates.io (all crates are `publish = false`).
+- Real-time operational use.
+
+## 2. Domain scope
+
+### 2.1 Sensors
+
+Two sensor kinds behind a common `Sensor` trait; SLR and passive RF can be
+added later without touching the engine.
+
+| Sensor | Measurements | Detection model |
+|---|---|---|
+| Monostatic radar | range, range-rate, azimuth, elevation | radar equation, SNR ∝ RCS / R⁴, probabilistic detection, field of regard, max range |
+| Optical telescope | right ascension, declination (angles only) | apparent magnitude from size, albedo and phase angle vs. limiting magnitude; target sunlit (Earth shadow), observer in darkness |
+
+All sensors: elevation mask, per-station random weather (cloud cover for
+optics), white noise, constant per-sensor biases, tropospheric refraction.
+
+### 2.2 Object population
+
+- **Catalogued:** the full public CelesTrak GP catalog (~30k objects) from a
+  frozen, checksummed snapshot; optional refresh.
+- **Synthetic:** ~10k uncatalogued small debris objects drawn from
+  configurable distributions. They exist only in the truth and are the targets
+  of the discovery pipeline.
+
+### 2.3 Dynamics
+
+| | Truth model (default) | Filter model (default) |
+|---|---|---|
+| Gravity | zonal J2–J6 | J2 |
+| Drag | Harris-Priester | exponential |
+| Third body | Sun, Moon (ANISE ephemerides) | — |
+| SRP | cannonball, Earth shadow | — |
+
+- Initial truth states come from SGP4 at each element set's epoch.
+- Integrator: DOP853 with adaptive step (`ode_solvers`).
+- Both models are configurable per scenario; model mismatch is intentional
+  and absorbed by filter process noise.
+- SGP4 is also used for cheap pre-screening of visibility before precise
+  propagation.
+- **Performance gate:** the first task of M1 is a benchmark of truth
+  propagation at catalog scale. If the §5 target is not met, either SGP4
+  becomes the truth model for the background population or the budget is
+  revised — recorded as an ADR either way.
+
+### 2.4 Orbit determination
+
+- Initial orbit determination: Gooding (angles-only), Gibbs / Herrick-Gibbs
+  (radar positions).
+- Batch weighted least squares with differential correction for new objects.
+- Unscented Kalman filter (UKF) for sequential catalog updates.
+- Extended Kalman filter (EKF) with STM as a comparison baseline.
+
+### 2.5 Catalog maintenance
+
+- **Association:** Mahalanobis gating + global nearest neighbour (Hungarian
+  assignment).
+- **Tasking:** per sensor, per step, greedy selection by information value
+  (expected covariance reduction weighted by priority).
+- **Discovery:** uncorrelated tracklets → IOD → tentative object → confirmed
+  after N successful associations.
+
+## 3. Architecture
+
+### 3.1 Workspace
+
+| Crate | Responsibility | May depend on |
+|---|---|---|
+| `argus-core` | domain types, time and units, traits (`Sensor`, `Propagator`, `Estimator`, `Tasker`), replay format types | — (no I/O, no GUI) |
+| `argus-astro` | adapters over ANISE, hifitime, sgp4; force models; propagator | core |
+| `argus-sensors` | radar and optical models, detection, noise, biases | core, astro |
+| `argus-catalog` | IOD, batch LS, UKF/EKF, association, tasking, object life cycle | core, astro |
+| `argus-engine` | deterministic discrete-event simulation | core, astro, sensors, catalog |
+| `argus-io` | scenario files, CCSDS (TDM, OEM, OPM), Parquet, replay files, reports, data manifest | core |
+| `argus-cli` | command line: run, report, `data fetch` | all except gui |
+| `argus-gui` | Bevy + bevy_egui player and editor | core, io (player); engine only for native interactive mode |
+
+The dependency rule is checked automatically in CI. The GUI player never
+depends on the physics stack, which keeps the WASM bundle small and makes
+the player independently testable.
+
+### 3.2 Determinism
+
+Same scenario + same seed ⇒ byte-identical outputs, regardless of thread
+count.
+
+- Every random stream is derived from the seed and stable identifiers
+  (object, sensor, step) using a counter/stream-based RNG; no shared RNG.
+- Parallel phases are pure maps; decisions (tasking, association) are made in
+  a fixed order in a sequential reduce.
+- CI runs the same scenario with 1 and N threads and compares output bytes.
+
+### 3.3 Scenario files
+
+TOML with a mandatory `schema_version`, deserialised with serde and
+validated with `miette` diagnostics that point to the offending line and
+column.
+
+### 3.4 External data
+
+`argus data fetch` downloads ephemerides, Earth orientation data and the
+catalog snapshot into a local data directory and verifies them against a
+checksummed manifest committed to the repository. Only a small frozen catalog
+snapshot for tests and the demo is committed. CI caches the data directory.
+
+## 4. Outputs and metrics
+
+- Measurements: CCSDS TDM. Orbits: CCSDS OEM/OPM with covariance.
+- Bulk data: Parquet. Replay files for the GUI.
+- A run report (HTML and Markdown) with:
+  - coverage and revisit time per orbital regime (LEO / MEO / GEO);
+  - catalog completeness over time;
+  - catalog position error against truth;
+  - covariance realism (NEES);
+  - discovery latency of new objects;
+  - sensor utilisation;
+  - false associations.
+
+## 5. Performance targets
+
+Measured with criterion in CI; numbers and a thread-scaling chart go to the
+README.
+
+- Native: 30k catalogued + 10k synthetic objects, 20 sensors, 7 simulated
+  days in under ~10 minutes on 8 cores.
+- GUI: 60 FPS while displaying 40k objects (instanced rendering).
+
+## 6. GUI
+
+- Bevy + bevy_egui. 3D globe with orbits, sensor fields of view, tracking
+  lines; egui panels and a metrics dashboard.
+- **Player** (first): timeline with play/pause/seek and time scaling
+  (×1 … ×10000) over a replay file.
+- **Editor** (later): place and configure sensors, re-run in the background.
+- Native is primary (developed and run on Windows; core work in WSL2).
+- WASM build on GitHub Pages: replay playback plus a small interactive
+  scenario using reduced models (analytic Sun/Moon, simplified Earth
+  orientation), documented as such.
+
+## 7. Validation
+
+Published as a validation report (case / tolerance / result):
+
+- SGP4 verification vectors (Vallado 2006); Vallado textbook cases for frame
+  transformations, IOD and Lambert.
+- Cross-check of propagation and frames against Orekit (reference data
+  generated once by a script and committed; requires a JDK at M7 only).
+- Monte Carlo filter consistency (NEES / NIS).
+
+## 8. Engineering practices
+
+ADRs, `proptest`, `insta` snapshots, `cargo-fuzz` on CCSDS parsers,
+`tracing`, `cargo-deny` (licences and advisories), a defined MSRV, mdBook
+documentation, conventional commits with a changelog, CI on Linux, Windows
+and macOS, binaries in GitHub Releases.
+
+## 9. Milestones
+
+Every milestone ends in a complete, demonstrable release.
+
+| | Content |
+|---|---|
+| M0 | workspace skeleton, CI (tests, clippy, fmt, deny, dependency rule), mdBook, first ADRs |
+| M1 | propagation benchmark (performance gate), discrete-event engine, catalog ingest, geometric sensors, CLI, coverage and revisit report |
+| M2 | Bevy 3D player, WASM demo on GitHub Pages |
+| M3 | detection physics, noise and biases, measurements, CCSDS TDM, synthetic population |
+| M4 | IOD, batch LS, UKF/EKF, OEM with covariance, error and NEES metrics |
+| M5 | catalog maintenance: association, tasking, discovery |
+| M6 | network editing in the GUI with background re-runs |
+| M7 | full validation report (Vallado, Orekit, Monte Carlo), releases, published benchmarks |
+
+## 10. Licence
+
+`MIT OR Apache-2.0`. Dependencies under MPL-2.0 (ANISE, hifitime) are
+compatible; `cargo-deny` enforces the allowed licence list.
