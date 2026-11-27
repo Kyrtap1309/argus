@@ -8,4 +8,15 @@ use argus_engine as _;
 use argus_io as _;
 use argus_sensors as _;
 
-fn main() {}
+use clap::{CommandFactory, Parser};
+
+/// Simulator of a ground-based space surveillance network.
+#[derive(Debug, Parser)]
+#[command(name = "argus", version)]
+struct Cli {}
+
+fn main() -> std::io::Result<()> {
+    let Cli {} = Cli::parse();
+    // No subcommands yet (M1 adds `run`, `report` and `data`): show help.
+    Cli::command().print_help()
+}
