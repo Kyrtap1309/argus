@@ -9,8 +9,8 @@ mod rules;
 
 pub use rules::RULES;
 
-/// Prefix of the crates the dependency rule applies to.
-const PREFIX: &str = "argus-";
+/// Workspace members exempt from the rule (repository tooling, not product code).
+const EXEMPT: &[&str] = &["xtask"];
 
 /// The internal crates one crate may depend on.
 #[derive(Debug, Clone, Copy)]
@@ -19,6 +19,9 @@ pub struct Rule {
     pub krate: &'static str,
     /// Package names it may depend on (normal and build dependencies).
     pub allowed: &'static [&'static str],
+    /// Package names it may depend on only through an optional dependency
+    /// (enabled by a feature), never a plain one.
+    pub optional_only: &'static [&'static str],
 }
 
 /// A dependency between two packages, by package name.
@@ -28,6 +31,8 @@ pub struct Edge {
     pub from: String,
     /// The package depended on.
     pub to: String,
+    /// Whether the dependency is optional (behind a feature).
+    pub optional: bool,
 }
 
 /// A breach of the dependency rule.
@@ -67,7 +72,7 @@ impl fmt::Display for Violation {
     }
 }
 
-/// Internal edges among workspace members whose name starts with `argus-`.
+/// Internal edges among workspace members, except the exempt tooling crates.
 ///
 /// Kinds normal and build only (dev-dependencies are ignored); optional and
 /// target-specific dependencies are included; edges are keyed by package
@@ -78,7 +83,7 @@ pub fn internal_graph(meta: &Metadata) -> (Vec<String>, Vec<Edge>) {
         .workspace_packages()
         .iter()
         .map(|p| p.name.to_string())
-        .filter(|n| n.starts_with(PREFIX))
+        .filter(|n| !EXEMPT.contains(&n.as_str()))
         .collect();
     let edges: BTreeSet<Edge> = meta
         .workspace_packages()
@@ -92,6 +97,7 @@ pub fn internal_graph(meta: &Metadata) -> (Vec<String>, Vec<Edge>) {
                 .map(|d| Edge {
                     from: p.name.to_string(),
                     to: d.name.clone(),
+                    optional: d.optional,
                 })
         })
         .collect();
@@ -114,15 +120,29 @@ pub fn check(members: &[String], edges: &[Edge], rules: &[Rule]) -> Vec<Violatio
         }
     }
     for edge in edges.iter().filter(|e| members.contains(&e.to)) {
-        if let Some(rule) = rule_of(&edge.from)
-            && !rule.allowed.contains(&edge.to.as_str())
-        {
+        let Some(rule) = rule_of(&edge.from) else {
+            continue;
+        };
+        let to = edge.to.as_str();
+        let permitted =
+            rule.allowed.contains(&to) || (edge.optional && rule.optional_only.contains(&to));
+        if !permitted {
             violations.insert(Violation::ForbiddenEdge {
                 from: edge.from.clone(),
                 to: edge.to.clone(),
-                allowed: rule.allowed.iter().map(|s| (*s).to_owned()).collect(),
+                allowed: allowed_text(rule),
             });
         }
     }
     violations.into_iter().collect()
+}
+
+/// The allowed dependencies of `rule`, as listed in violation messages.
+fn allowed_text(rule: &Rule) -> Vec<String> {
+    let plain = rule.allowed.iter().map(|s| (*s).to_owned());
+    let optional = rule
+        .optional_only
+        .iter()
+        .map(|s| format!("{s} only as optional"));
+    plain.chain(optional).collect()
 }

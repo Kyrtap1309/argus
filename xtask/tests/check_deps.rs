@@ -9,10 +9,12 @@ const TEST_RULES: &[Rule] = &[
     Rule {
         krate: "argus-a",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-b",
         allowed: &["argus-a"],
+        optional_only: &[],
     },
 ];
 
@@ -24,6 +26,14 @@ fn edge(from: &str, to: &str) -> Edge {
     Edge {
         from: from.to_owned(),
         to: to.to_owned(),
+        optional: false,
+    }
+}
+
+fn optional_edge(from: &str, to: &str) -> Edge {
+    Edge {
+        optional: true,
+        ..edge(from, to)
     }
 }
 
@@ -55,12 +65,50 @@ fn forbidden_edge_lists_what_is_allowed() {
         Rule {
             krate: "argus-c",
             allowed: &[],
+            optional_only: &[],
         },
     ];
     let violations = check(&members, &[edge("argus-b", "argus-c")], rules);
     assert_eq!(
         violations[0].to_string(),
         "argus-b must not depend on argus-c (allowed: argus-a)"
+    );
+}
+
+const OPTIONAL_RULES: &[Rule] = &[
+    Rule {
+        krate: "argus-a",
+        allowed: &[],
+        optional_only: &[],
+    },
+    Rule {
+        krate: "argus-g",
+        allowed: &[],
+        optional_only: &["argus-a"],
+    },
+];
+
+#[test]
+fn optional_only_target_is_allowed_as_optional() {
+    let members = names(&["argus-a", "argus-g"]);
+    let edges = [optional_edge("argus-g", "argus-a")];
+    assert_eq!(check(&members, &edges, OPTIONAL_RULES), vec![]);
+}
+
+#[test]
+fn optional_only_target_is_forbidden_as_plain_dependency() {
+    let members = names(&["argus-a", "argus-g"]);
+    let edges = [
+        edge("argus-g", "argus-a"),
+        optional_edge("argus-g", "argus-a"),
+    ];
+    let texts: Vec<String> = check(&members, &edges, OPTIONAL_RULES)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        texts,
+        vec!["argus-g must not depend on argus-a (allowed: argus-a only as optional)"]
     );
 }
 
@@ -113,22 +161,27 @@ const FIXTURE_RULES: &[Rule] = &[
     Rule {
         krate: "argus-base",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-renamed",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-targeted",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-optional",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-devonly",
         allowed: &[],
+        optional_only: &[],
     },
 ];
 
@@ -143,7 +196,7 @@ fn fixture_graph() -> (Vec<String>, Vec<Edge>) {
 }
 
 #[test]
-fn fixture_members_are_all_argus_crates() {
+fn fixture_members_include_non_prefixed_crates() {
     let (members, _) = fixture_graph();
     assert_eq!(
         members,
@@ -153,8 +206,39 @@ fn fixture_members_are_all_argus_crates() {
             "argus-optional",
             "argus-renamed",
             "argus-targeted",
+            "helper",
         ])
     );
+}
+
+#[test]
+fn non_prefixed_member_needs_a_rule() {
+    let (members, edges) = fixture_graph();
+    let violations = check(&members, &edges, FIXTURE_RULES);
+    assert!(violations.contains(&Violation::MissingRule {
+        krate: "helper".to_owned()
+    }));
+}
+
+#[test]
+fn optional_dependency_is_marked_optional() {
+    let (_, edges) = fixture_graph();
+    assert!(edges.contains(&optional_edge("argus-optional", "argus-base")));
+    assert!(edges.contains(&edge("argus-renamed", "argus-base")));
+}
+
+#[test]
+fn real_workspace_passes_and_exempts_xtask() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let meta = MetadataCommand::new()
+        .manifest_path(manifest)
+        .no_deps()
+        .exec()
+        .expect("workspace metadata loads");
+    let (members, edges) = internal_graph(&meta);
+    assert!(!members.iter().any(|m| m == "xtask"));
+    assert_eq!(members.len(), 8);
+    assert_eq!(check(&members, &edges, xtask::RULES), vec![]);
 }
 
 #[test]
@@ -172,7 +256,7 @@ fn target_specific_dependency_is_included() {
 #[test]
 fn optional_dependency_is_included() {
     let (_, edges) = fixture_graph();
-    assert!(edges.contains(&edge("argus-optional", "argus-base")));
+    assert!(edges.contains(&optional_edge("argus-optional", "argus-base")));
 }
 
 #[test]
@@ -196,6 +280,9 @@ fn fixture_violations_match() {
             forbidden("argus-optional"),
             forbidden("argus-renamed"),
             forbidden("argus-targeted"),
+            Violation::MissingRule {
+                krate: "helper".to_owned(),
+            },
         ]
     );
 }
@@ -212,8 +299,10 @@ fn real_rules_cover_the_spec_table() {
     assert_eq!(xtask::RULES.len(), 8);
     assert_eq!(get("argus-core"), &[] as &[&str]);
     assert_eq!(get("argus-io"), &["argus-core"]);
-    assert_eq!(
-        get("argus-gui"),
-        &["argus-core", "argus-io", "argus-engine"]
-    );
+    assert_eq!(get("argus-gui"), &["argus-core", "argus-io"]);
+    let gui = xtask::RULES
+        .iter()
+        .find(|r| r.krate == "argus-gui")
+        .unwrap();
+    assert_eq!(gui.optional_only, &["argus-engine"]);
 }

@@ -24,7 +24,7 @@ mdbook build
 
 ## Rules
 
-- **New crate → new dependency rule.** Every `argus-*` crate needs an entry
+- **New crate → new dependency rule.** Every workspace crate except `xtask` needs an entry
   in `xtask/src/rules.rs` that matches the specification
   ([ADR 0010](docs/adr/0010-enforce-crate-dependency-rule.md)).
 - **Significant decision → ADR.** Record it in `docs/adr/` from

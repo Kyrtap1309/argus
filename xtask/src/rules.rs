@@ -2,23 +2,27 @@
 
 use crate::Rule;
 
-/// One rule per `argus-*` crate; a crate without a rule fails the check.
+/// One rule per workspace crate except tooling; a crate without a rule fails the check.
 pub const RULES: &[Rule] = &[
     Rule {
         krate: "argus-core",
         allowed: &[],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-astro",
         allowed: &["argus-core"],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-sensors",
         allowed: &["argus-core", "argus-astro"],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-catalog",
         allowed: &["argus-core", "argus-astro"],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-engine",
@@ -28,10 +32,12 @@ pub const RULES: &[Rule] = &[
             "argus-sensors",
             "argus-catalog",
         ],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-io",
         allowed: &["argus-core"],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-cli",
@@ -43,9 +49,12 @@ pub const RULES: &[Rule] = &[
             "argus-engine",
             "argus-io",
         ],
+        optional_only: &[],
     },
     Rule {
         krate: "argus-gui",
-        allowed: &["argus-core", "argus-io", "argus-engine"],
+        allowed: &["argus-core", "argus-io"],
+        // The native editor only (ADR 0003): never a plain dependency of the player.
+        optional_only: &["argus-engine"],
     },
 ];

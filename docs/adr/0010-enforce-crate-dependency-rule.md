@@ -14,12 +14,17 @@ internal edges.
 ## Decision
 
 `cargo xtask check-deps` reads `cargo metadata --no-deps` and checks every
-normal and build dependency between `argus-*` workspace members against the
-table in `xtask/src/rules.rs`.
+normal and build dependency between workspace members against the table in
+`xtask/src/rules.rs`. Every member except the tooling crate `xtask` needs a
+rule, whatever its name, so a helper crate cannot carry a forbidden edge
+around the check.
 
 - Optional and target-specific dependencies count; dev-dependencies do not.
 - Edges are keyed by package name, so renaming a dependency does not hide it.
-- An `argus-*` crate without a rule is itself a violation.
+- A member without a rule is itself a violation.
+- A rule can allow a dependency *only as optional*. `argus-gui` may depend on
+  `argus-engine` only that way, for the native editor feature (ADR 0003); a
+  plain dependency, which would put the physics stack into the player, fails.
 
 CI runs the check on every push and pull request.
 
