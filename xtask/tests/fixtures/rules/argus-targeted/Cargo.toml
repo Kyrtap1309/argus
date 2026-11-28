@@ -1,0 +1,8 @@
+[package]
+name = "argus-targeted"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+argus-base = { path = "../argus-base" }
