@@ -1,148 +1,241 @@
 //! Repository automation for Argus: the crate dependency rule check (ADR 0010).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use cargo_metadata::{DependencyKind, Metadata};
+use cargo_metadata::{DependencyKind, Metadata, Package};
 
 mod rules;
 
-pub use rules::RULES;
-
-/// Workspace members exempt from the rule (repository tooling, not product code).
-const EXEMPT: &[&str] = &["xtask"];
+pub use rules::{RULES, TOOLING};
 
 /// The internal crates one crate may depend on.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rule {
     /// Package name of the crate the rule applies to.
     pub krate: &'static str,
-    /// Package names it may depend on (normal and build dependencies).
+    /// Packages it may depend on (normal and build dependencies).
     pub allowed: &'static [&'static str],
-    /// Package names it may depend on only through an optional dependency
-    /// (enabled by a feature), never a plain one.
+    /// Packages it may depend on only through an optional dependency that
+    /// the `default` feature does not switch on.
     pub optional_only: &'static [&'static str],
 }
 
-/// A dependency between two packages, by package name.
+impl Rule {
+    /// A rule allowing plain dependencies on `allowed` and nothing else.
+    #[must_use]
+    pub const fn new(krate: &'static str, allowed: &'static [&'static str]) -> Self {
+        Self {
+            krate,
+            allowed,
+            optional_only: &[],
+        }
+    }
+
+    /// Also allows `krates`, but only as opt-in (optional, off by default).
+    #[must_use]
+    pub const fn optional_only(self, krates: &'static [&'static str]) -> Self {
+        Self {
+            optional_only: krates,
+            ..self
+        }
+    }
+}
+
+/// A path dependency of a workspace member, by package name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Edge {
     /// The depending package.
     pub from: String,
     /// The package depended on.
     pub to: String,
-    /// Whether the dependency is optional (behind a feature).
-    pub optional: bool,
+    /// Optional and not switched on by the `default` feature.
+    pub opt_in: bool,
+}
+
+/// The internal dependency graph of a workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Graph {
+    /// Members that need a rule.
+    pub members: BTreeSet<String>,
+    /// Exempt tooling members: not checked, but never a valid target.
+    pub tooling: BTreeSet<String>,
+    /// Path dependencies of members on workspace packages.
+    pub edges: BTreeSet<Edge>,
+    /// Path dependencies of members on crates outside the workspace, which
+    /// could carry a forbidden edge past the check.
+    pub foreign_paths: BTreeSet<Edge>,
 }
 
 /// A breach of the dependency rule.
+#[expect(
+    missing_docs,
+    reason = "fields are the crates named in each variant's doc"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Violation {
-    /// `from` depends on `to`, which its rule does not allow.
-    ForbiddenEdge {
-        /// The depending crate.
+pub enum Violation<'r> {
+    /// A member has no rule.
+    MissingRule { krate: String },
+    /// More than one rule names the same crate.
+    DuplicateRule { krate: &'r str },
+    /// A rule names a crate that is not a member.
+    UnknownRule { krate: &'r str },
+    /// The rule of `from` does not allow `to`.
+    NotAllowed {
         from: String,
-        /// The forbidden dependency.
         to: String,
-        /// What the rule of `from` allows, for the message.
-        allowed: Vec<String>,
+        rule: &'r Rule,
     },
-    /// An `argus-*` crate has no rule at all.
-    MissingRule {
-        /// The crate without a rule.
-        krate: String,
-    },
+    /// `to` is allowed only as opt-in, but `from` depends on it plainly.
+    RequiresOptIn { from: String, to: String },
+    /// `from` has a path dependency outside the workspace.
+    ForeignPath { from: String, to: String },
 }
 
-impl fmt::Display for Violation {
+impl fmt::Display for Violation<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ForbiddenEdge { from, to, allowed } => {
-                let allowed = if allowed.is_empty() {
+            Self::MissingRule { krate } => write!(
+                f,
+                "{krate} has no dependency rule; add one to xtask/src/rules.rs"
+            ),
+            Self::DuplicateRule { krate } => {
+                write!(f, "{krate} has more than one rule in xtask/src/rules.rs")
+            }
+            Self::UnknownRule { krate } => {
+                write!(f, "the rule for {krate} names no workspace member")
+            }
+            Self::NotAllowed { from, to, rule } => {
+                let plain = if rule.allowed.is_empty() {
                     "nothing".to_owned()
                 } else {
-                    allowed.join(", ")
+                    rule.allowed.join(", ")
                 };
-                write!(f, "{from} must not depend on {to} (allowed: {allowed})")
+                write!(f, "{from} must not depend on {to} (allowed: {plain}")?;
+                if !rule.optional_only.is_empty() {
+                    write!(f, "; opt-in only: {}", rule.optional_only.join(", "))?;
+                }
+                f.write_str(")")
             }
-            Self::MissingRule { krate } => {
-                write!(f, "{krate} has no dependency rule in xtask/src/rules.rs")
-            }
+            Self::RequiresOptIn { from, to } => write!(
+                f,
+                "{from} may depend on {to} only as an optional dependency that is off by default"
+            ),
+            Self::ForeignPath { from, to } => write!(
+                f,
+                "{from} has a path dependency on {to}, which is not a workspace member"
+            ),
         }
     }
 }
 
-/// Internal edges among workspace members, except the exempt tooling crates.
+/// Reads the internal dependency graph from `cargo metadata --no-deps`.
 ///
-/// Kinds normal and build only (dev-dependencies are ignored); optional and
-/// target-specific dependencies are included; edges are keyed by package
-/// name, not by rename alias. Members and edges are sorted and deduplicated.
+/// Normal and build dependencies count, including optional and
+/// target-specific ones; dev-dependencies do not. Only path dependencies
+/// are internal, keyed by package name rather than rename alias.
 #[must_use]
-pub fn internal_graph(meta: &Metadata) -> (Vec<String>, Vec<Edge>) {
-    let members: BTreeSet<String> = meta
-        .workspace_packages()
-        .iter()
-        .map(|p| p.name.to_string())
-        .filter(|n| !EXEMPT.contains(&n.as_str()))
-        .collect();
-    let edges: BTreeSet<Edge> = meta
-        .workspace_packages()
-        .iter()
-        .filter(|p| members.contains(p.name.as_str()))
-        .flat_map(|p| {
-            p.dependencies
-                .iter()
-                .filter(|d| matches!(d.kind, DependencyKind::Normal | DependencyKind::Build))
-                .filter(|d| members.contains(&d.name))
-                .map(|d| Edge {
-                    from: p.name.to_string(),
-                    to: d.name.clone(),
-                    optional: d.optional,
-                })
-        })
-        .collect();
-    (members.into_iter().collect(), edges.into_iter().collect())
+pub fn internal_graph(meta: &Metadata, tooling: &[&str]) -> Graph {
+    let packages = meta.workspace_packages();
+    let names: BTreeSet<&str> = packages.iter().map(|p| p.name.as_str()).collect();
+    let mut graph = Graph::default();
+    for pkg in &packages {
+        let name = pkg.name.to_string();
+        if tooling.contains(&name.as_str()) {
+            graph.tooling.insert(name);
+            continue;
+        }
+        let default_on = default_enabled_deps(pkg);
+        for dep in &pkg.dependencies {
+            if dep.path.is_none() || dep.kind == DependencyKind::Development {
+                continue;
+            }
+            let key = dep.rename.as_deref().unwrap_or(&dep.name);
+            let edge = Edge {
+                from: name.clone(),
+                to: dep.name.clone(),
+                opt_in: dep.optional && !default_on.contains(key),
+            };
+            if names.contains(dep.name.as_str()) {
+                graph.edges.insert(edge);
+            } else {
+                graph.foreign_paths.insert(edge);
+            }
+        }
+        graph.members.insert(name);
+    }
+    graph
 }
 
-/// Checks `edges` among `members` against `rules`.
+/// Dependency keys (rename alias or name) that the `default` feature turns
+/// on, directly or through other features. `dep?/feature` does not count.
+fn default_enabled_deps(pkg: &Package) -> BTreeSet<&str> {
+    let features: &BTreeMap<String, Vec<String>> = &pkg.features;
+    let mut seen = BTreeSet::new();
+    let mut deps = BTreeSet::new();
+    let mut stack = vec!["default"];
+    while let Some(feature) = stack.pop() {
+        if !seen.insert(feature) {
+            continue;
+        }
+        for value in features.get(feature).into_iter().flatten() {
+            if let Some(dep) = value.strip_prefix("dep:") {
+                deps.insert(dep);
+            } else if let Some((dep, _)) = value.split_once('/') {
+                if !dep.ends_with('?') {
+                    deps.insert(dep);
+                    stack.push(dep);
+                }
+            } else {
+                stack.push(value);
+            }
+        }
+    }
+    deps
+}
+
+/// Checks `graph` against `rules`; an empty result means the rule holds.
 ///
-/// Edges whose target is not a member are ignored. Returns sorted,
-/// deduplicated violations; an empty result means the rule holds.
+/// Violations come sorted: rule-table problems first, then edges.
 #[must_use]
-pub fn check(members: &[String], edges: &[Edge], rules: &[Rule]) -> Vec<Violation> {
-    let rule_of = |krate: &str| rules.iter().find(|r| r.krate == krate);
+pub fn check<'r>(graph: &Graph, rules: &'r [Rule]) -> Vec<Violation<'r>> {
     let mut violations = BTreeSet::new();
-    for krate in members {
-        if rule_of(krate).is_none() {
+    let mut by_crate: BTreeMap<&str, &Rule> = BTreeMap::new();
+    for rule in rules {
+        if by_crate.insert(rule.krate, rule).is_some() {
+            violations.insert(Violation::DuplicateRule { krate: rule.krate });
+        }
+        if !graph.members.contains(rule.krate) {
+            violations.insert(Violation::UnknownRule { krate: rule.krate });
+        }
+    }
+    for krate in &graph.members {
+        if !by_crate.contains_key(krate.as_str()) {
             violations.insert(Violation::MissingRule {
                 krate: krate.clone(),
             });
         }
     }
-    for edge in edges.iter().filter(|e| members.contains(&e.to)) {
-        let Some(rule) = rule_of(&edge.from) else {
+    for edge in &graph.edges {
+        let Some(rule) = by_crate.get(edge.from.as_str()) else {
             continue;
         };
         let to = edge.to.as_str();
-        let permitted =
-            rule.allowed.contains(&to) || (edge.optional && rule.optional_only.contains(&to));
-        if !permitted {
-            violations.insert(Violation::ForbiddenEdge {
-                from: edge.from.clone(),
-                to: edge.to.clone(),
-                allowed: allowed_text(rule),
-            });
+        if rule.allowed.contains(&to) {
+            continue;
+        }
+        let (from, to) = (edge.from.clone(), edge.to.clone());
+        if !rule.optional_only.contains(&edge.to.as_str()) {
+            violations.insert(Violation::NotAllowed { from, to, rule });
+        } else if !edge.opt_in {
+            violations.insert(Violation::RequiresOptIn { from, to });
         }
     }
+    for edge in &graph.foreign_paths {
+        violations.insert(Violation::ForeignPath {
+            from: edge.from.clone(),
+            to: edge.to.clone(),
+        });
+    }
     violations.into_iter().collect()
-}
-
-/// The allowed dependencies of `rule`, as listed in violation messages.
-fn allowed_text(rule: &Rule) -> Vec<String> {
-    let plain = rule.allowed.iter().map(|s| (*s).to_owned());
-    let optional = rule
-        .optional_only
-        .iter()
-        .map(|s| format!("{s} only as optional"));
-    plain.chain(optional).collect()
 }

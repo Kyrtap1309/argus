@@ -1,4 +1,4 @@
 # Fixture workspace for xtask's dependency-rule tests. Never built.
 [workspace]
 resolver = "3"
-members = ["argus-base", "argus-renamed", "argus-targeted", "argus-optional", "argus-devonly", "helper"]
+members = ["*"]

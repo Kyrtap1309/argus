@@ -1,0 +1,12 @@
+[package]
+name = "argus-default-on"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["editor"]
+editor = ["dep:argus-base"]
+
+[dependencies]
+argus-base = { path = "../argus-base", optional = true }

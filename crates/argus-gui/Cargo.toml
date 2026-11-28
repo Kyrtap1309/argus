@@ -10,7 +10,3 @@ repository.workspace = true
 
 [lints]
 workspace = true
-
-[dependencies]
-argus-core = { path = "../argus-core" }
-argus-io = { path = "../argus-io" }

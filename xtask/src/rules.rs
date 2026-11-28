@@ -2,46 +2,29 @@
 
 use crate::Rule;
 
-/// One rule per workspace crate except tooling; a crate without a rule fails the check.
+/// Workspace members exempt from needing a rule (repository tooling, not
+/// product code). Product crates still must not depend on them.
+pub const TOOLING: &[&str] = &["xtask"];
+
+/// Exactly one rule per non-tooling workspace member.
 pub const RULES: &[Rule] = &[
-    Rule {
-        krate: "argus-core",
-        allowed: &[],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-astro",
-        allowed: &["argus-core"],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-sensors",
-        allowed: &["argus-core", "argus-astro"],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-catalog",
-        allowed: &["argus-core", "argus-astro"],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-engine",
-        allowed: &[
+    Rule::new("argus-core", &[]),
+    Rule::new("argus-astro", &["argus-core"]),
+    Rule::new("argus-sensors", &["argus-core", "argus-astro"]),
+    Rule::new("argus-catalog", &["argus-core", "argus-astro"]),
+    Rule::new(
+        "argus-engine",
+        &[
             "argus-core",
             "argus-astro",
             "argus-sensors",
             "argus-catalog",
         ],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-io",
-        allowed: &["argus-core"],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-cli",
-        allowed: &[
+    ),
+    Rule::new("argus-io", &["argus-core"]),
+    Rule::new(
+        "argus-cli",
+        &[
             "argus-core",
             "argus-astro",
             "argus-sensors",
@@ -49,12 +32,8 @@ pub const RULES: &[Rule] = &[
             "argus-engine",
             "argus-io",
         ],
-        optional_only: &[],
-    },
-    Rule {
-        krate: "argus-gui",
-        allowed: &["argus-core", "argus-io"],
-        // The native editor only (ADR 0003): never a plain dependency of the player.
-        optional_only: &["argus-engine"],
-    },
+    ),
+    // The engine only behind the native editor feature (ADR 0003), so the
+    // player and its WASM build never link the physics stack.
+    Rule::new("argus-gui", &["argus-core", "argus-io"]).optional_only(&["argus-engine"]),
 ];

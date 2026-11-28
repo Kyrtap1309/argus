@@ -11,6 +11,16 @@ license = "MIT OR Apache-2.0"
 publish = false
 repository = "https://github.com/Kyrtap1309/argus"
 
+[workspace.dependencies]
+assert_cmd = "2.2.2"
+cargo_metadata = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+insta = "1.49.0"
+predicates = "3.1.4"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
@@ -18,3 +28,5 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+expect_used = "warn"
+unwrap_used = "warn"
