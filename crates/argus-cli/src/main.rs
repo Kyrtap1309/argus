@@ -6,7 +6,7 @@ use clap::{CommandFactory, Parser};
 
 /// Simulator of a ground-based space surveillance network.
 #[derive(Debug, Parser)]
-#[command(name = "argus", version)]
+#[command(name = "argus", bin_name = "argus", version)]
 struct Cli {}
 
 fn main() -> ExitCode {
