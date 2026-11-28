@@ -3,7 +3,7 @@
 [Introduction](introduction.md)
 
 - [Specification](spec.md)
-- [Architecture Decisions]()
+- [Architecture Decisions](adr/README.md)
   - [0001. Record architecture decisions](adr/0001-record-architecture-decisions.md)
   - [0002. Astrodynamics stack: ANISE + sgp4 + hifitime, not nyx-space](adr/0002-astrodynamics-stack-anise-not-nyx.md)
   - [0003. Bevy GUI decoupled from the physics stack via replay files](adr/0003-bevy-gui-decoupled-from-physics.md)

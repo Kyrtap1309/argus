@@ -1,8 +1,9 @@
 [book]
 title = "Argus"
-language = "en"
 src = "docs"
 
 [build]
-build-dir = "book"
 create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/Kyrtap1309/argus"

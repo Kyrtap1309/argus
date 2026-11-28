@@ -10,7 +10,8 @@ as a portfolio project whose primary purpose is to demonstrate software
 engineering — architecture, determinism, testing, performance, delivery —
 on a realistic aerospace problem.
 
-Decisions behind this specification are recorded in [`adr/`](adr/).
+Decisions behind this specification are recorded in the
+[architecture decision records](adr/README.md).
 
 ## 1. Goals
 
@@ -18,7 +19,7 @@ Decisions behind this specification are recorded in [`adr/`](adr/).
    Australia buy us?"* with measurable metrics.
 2. Close the full loop: **network → measurements → orbit determination →
    catalog quality**, including discovery of uncatalogued objects.
-3. Be visibly excellent engineering: clear crate boundaries enforced in CI,
+3. Demonstrate engineering practice: crate boundaries enforced in CI,
    bit-reproducible runs, a validation report, benchmarks with targets,
    cross-platform releases and a browser demo.
 
@@ -163,7 +164,7 @@ README.
 - **Player** (first): timeline with play/pause/seek and time scaling
   (×1 … ×10000) over a replay file.
 - **Editor** (later): place and configure sensors, re-run in the background.
-- Native is primary (developed and run on Windows; core work in WSL2).
+- Native is primary.
 - WASM build on GitHub Pages: replay playback plus a small interactive
   scenario using reduced models (analytic Sun/Moon, simplified Earth
   orientation), documented as such.

@@ -10,7 +10,7 @@ User-visible changes also get a line in [CHANGELOG.md](CHANGELOG.md) under
 
 ## Before you push
 
-Run the same checks as CI:
+Run the checks CI runs (`.github/workflows/ci.yml`):
 
 ```sh
 cargo fmt --all --check
@@ -20,6 +20,7 @@ cargo xtask check-deps
 cargo deny check
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 mdbook build
+cargo +1.100 check --workspace --all-targets   # MSRV
 ```
 
 ## Rules

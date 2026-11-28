@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Product specification and architecture decision records 0001–0010.
+- Product specification and architecture decision records 0001–0010 with an index.
 - Cargo workspace with the eight `argus-*` crates and shared lints.
 - `argus` binary answering `--version` and `--help`.
 - `cargo xtask check-deps` enforcing the crate dependency rule.
 - `cargo-deny` licence, advisory and source policy.
 - mdBook documentation, README, contributing guide.
 - GitHub Actions CI.
+
+[Unreleased]: https://github.com/Kyrtap1309/argus/commits/main
