@@ -25,8 +25,10 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: actionlint,zizmor,typos,taplo
-      - run: actionlint
+          tool: zizmor,typos,taplo
+      - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
+        with:
+          args: -color
       - run: zizmor --offline .github/workflows
       - run: typos
       - run: taplo fmt --check
