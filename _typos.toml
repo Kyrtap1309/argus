@@ -1,0 +1,7 @@
+# Domain terms the spell checker does not know.
+[default.extend-words]
+nees = "nees"                 # normalised estimation error squared
+uncatalogued = "uncatalogued" # British spelling, used throughout
+
+[default.extend-identifiers]
+CelesTrak = "CelesTrak"

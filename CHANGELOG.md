@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo xtask check-deps` enforcing the crate dependency rule.
 - `cargo-deny` licence, advisory and source policy.
 - mdBook documentation, README, contributing guide.
-- GitHub Actions CI.
+- GitHub Actions CI with SHA-pinned actions, Dependabot, and actionlint,
+  zizmor, typos and taplo checks.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

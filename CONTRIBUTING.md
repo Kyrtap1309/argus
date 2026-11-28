@@ -21,6 +21,7 @@ cargo deny check
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 mdbook build
 cargo +1.100 check --workspace --all-targets   # MSRV
+typos && taplo fmt --check                     # spelling, TOML format
 ```
 
 ## Rules
@@ -31,4 +32,6 @@ cargo +1.100 check --workspace --all-targets   # MSRV
 - **Significant decision → ADR.** Record it in `docs/adr/` from
   `0000-template.md` and add it to `docs/SUMMARY.md`
   ([ADR 0001](docs/adr/0001-record-architecture-decisions.md)).
-- **MSRV** is 1.100; raising it is a changelog entry.
+- **MSRV** is the stable Rust at the start of each milestone (now 1.100).
+  Raise it only at a milestone boundary, in `rust-version` and the CI `msrv`
+  job together, with a changelog entry.
