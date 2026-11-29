@@ -136,20 +136,23 @@ fn sample_catalog() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/celestrak-sample.json")
 }
 
-/// Whether the platform data directory holds the data `propagate` needs.
+/// The data directory (`ARGUS_DATA_DIR`, then the platform directory) if it
+/// holds the data `propagate` needs. Pass it to the binary with `--data-dir`,
+/// since [`argus`] removes `ARGUS_DATA_DIR` from the child.
 ///
-/// Prints `skipping: <reason>` and returns `false` if it does not, unless
-/// `ARGUS_REQUIRE_DATA=1`, in which case it panics.
-fn have_data() -> bool {
+/// Prints `skipping: <reason>` and returns `None` if the data is missing,
+/// unless `ARGUS_REQUIRE_DATA=1`, in which case it panics.
+fn data_dir() -> Option<PathBuf> {
     use argus_io::data::{Manifest, locate, resolve_dir};
-    match resolve_dir(None).and_then(|dir| locate(&dir, &Manifest::bundled())) {
-        Ok(_) => true,
+    let dir = resolve_dir(None);
+    match dir.and_then(|dir| locate(&dir, &Manifest::bundled()).map(|_| dir)) {
+        Ok(dir) => Some(dir),
         Err(e) if std::env::var_os("ARGUS_REQUIRE_DATA").is_some_and(|v| v == "1") => {
             panic!("ARGUS_REQUIRE_DATA=1 but data is missing: {e}")
         }
         Err(e) => {
             println!("skipping: {e}");
-            false
+            None
         }
     }
 }
@@ -184,11 +187,13 @@ fn number(cell: &str) -> f64 {
 
 #[test]
 fn propagate_iss_from_sample() {
-    if !have_data() {
+    let Some(data) = data_dir() else {
         return;
-    }
+    };
     let (from, to) = sample_window(25_544, 10);
     let out = argus()
+        .arg("--data-dir")
+        .arg(&data)
         .arg("propagate")
         .args(["--norad", "25544", "--catalog"])
         .arg(sample_catalog())
@@ -220,11 +225,13 @@ fn propagate_iss_from_sample() {
 
 #[test]
 fn propagate_with_site_adds_look_columns() {
-    if !have_data() {
+    let Some(data) = data_dir() else {
         return;
-    }
+    };
     let (from, to) = sample_window(25_544, 10);
     let out = argus()
+        .arg("--data-dir")
+        .arg(&data)
         .arg("propagate")
         .args(["--norad", "25544", "--catalog"])
         .arg(sample_catalog())
@@ -262,12 +269,14 @@ fn propagate_with_site_adds_look_columns() {
 
 #[test]
 fn propagate_truth_model_stays_near_sgp4() {
-    if !have_data() {
+    let Some(data) = data_dir() else {
         return;
-    }
+    };
     let (from, to) = sample_window(25_544, 10);
     let run = |model: &str| {
         let out = argus()
+            .arg("--data-dir")
+            .arg(&data)
             .arg("propagate")
             .args(["--norad", "25544", "--catalog"])
             .arg(sample_catalog())
