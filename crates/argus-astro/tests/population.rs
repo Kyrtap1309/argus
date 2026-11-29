@@ -5,10 +5,10 @@ mod common;
 use std::path::Path;
 
 use argus_astro::numerical::{Dop853, ForceModel, NumericalPropagator};
+use argus_astro::{AstroError, Sgp4, Site};
 use argus_astro::{
     Environment, Population, SiteGeometry, WindowStats, step_for_mean_motion, step_window,
 };
-use argus_astro::{Sgp4, Site};
 use argus_core::Epoch;
 use argus_core::frame::Gcrf;
 use argus_core::state::State;
@@ -217,4 +217,49 @@ fn windows_chain_without_double_counting() {
     println!("whole {one:?}; halves {first:?} + {second:?}");
     let drift = one.visible.abs_diff(first.visible + second.visible);
     assert!(drift <= 2, "visible counts differ by {drift}");
+}
+
+#[test]
+fn failing_objects_move_to_rejected_in_order() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let t1 = t0 + 3600.0;
+    let mut pop = Population::from_elements(&env, &sample_elements(), t0);
+    let (first, second) = (pop.objects[10].norad, pop.objects[40].norad);
+    pop.objects[10].step = Seconds(0.0);
+    pop.objects[40].step = Seconds(f64::NAN);
+
+    let stats = step_window(&env, &truth(), &mut pop, t0, t1, &sites(&env)).unwrap();
+    println!("rejected: {:?}", pop.rejected);
+    let rejected: Vec<_> = pop.rejected.iter().map(|(norad, _)| *norad).collect();
+    assert_eq!(rejected, [first, second]);
+    assert!(pop.rejected.iter().all(|(_, why)| why.contains("step")));
+    assert_eq!(pop.objects.len(), 98);
+    assert!(pop.objects.iter().all(|o| o.state.epoch == t1));
+    assert!(stats.samples > 0 && stats.visible > 0);
+}
+
+#[test]
+fn invalid_force_model_is_an_error_and_leaves_population_unchanged() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let mut pop = Population::from_elements(&env, &sample_elements(), t0);
+    let before = pop.clone();
+    let invalid = NumericalPropagator {
+        model: ForceModel {
+            zonal_degree: 1,
+            ..ForceModel::truth()
+        },
+        integrator: Dop853::default(),
+    };
+
+    let err = step_window(&env, &invalid, &mut pop, t0, t0 + 3600.0, &sites(&env)).unwrap_err();
+    println!("{err}");
+    assert!(matches!(err, AstroError::Integration { .. }));
+    assert_eq!(pop.objects, before.objects);
+    assert_eq!(pop.rejected, before.rejected);
 }

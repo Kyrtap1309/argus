@@ -1,8 +1,8 @@
 //! Lockstep propagation of a whole catalog, window by window, with
 //! visibility counted at each object's sample times.
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::id::NoradId;
@@ -118,10 +118,13 @@ fn sample_offsets(step_ms: i64, window_ms: i64) -> impl Iterator<Item = i64> {
         .take_while(move |&ms| ms < window_ms)
 }
 
-/// The step of `object` in milliseconds, if it is usable.
+/// The step of `object` in whole milliseconds, if it is a positive,
+/// finite number of them (at most one day).
 fn step_ms(object: &PopObject) -> Option<i64> {
-    let ms = millis(Duration::from_seconds(object.step.0));
-    (object.step.0.is_finite() && ms > 0).then_some(ms)
+    let ms = (object.step.0 * 1000.0).round();
+    // The range check bounds `ms`, and NaN fails it.
+    #[allow(clippy::cast_possible_truncation)]
+    (1.0..=86_400_000.0).contains(&ms).then_some(ms as i64)
 }
 
 /// Advances every object of `pop` from `t0` to `t1` and counts the
@@ -137,14 +140,15 @@ fn step_ms(object: &PopObject) -> Option<i64> {
 /// is computed per distinct sample time, and the objects propagate in
 /// parallel on the current rayon pool. Results are gathered in object order
 /// before `pop` changes, so the outcome does not depend on the thread
-/// count. Objects whose integration fails, or whose step is not a positive
-/// number of milliseconds, move to `pop.rejected`.
+/// count. Objects whose integration fails, or whose step is not between
+/// 1 ms and 1 day (after rounding to whole ms), move to `pop.rejected`.
 ///
 /// # Errors
 ///
-/// [`AstroError::Integration`] if `t1` is before `t0` or an object's state
-/// is not at `t0`; [`AstroError::OutsideCoverage`] or [`AstroError::Anise`]
-/// if the data do not cover the window. `pop` is unchanged on error.
+/// [`AstroError::Integration`] if `t1` is before `t0`, an object's state
+/// is not at `t0` or the force model is invalid;
+/// [`AstroError::OutsideCoverage`] or [`AstroError::Anise`] if the data do
+/// not cover the window. `pop` is unchanged on error.
 // `prop` and `pop` are the names of the public signature.
 #[allow(clippy::similar_names)]
 pub fn step_window<I: Integrator>(
@@ -168,21 +172,35 @@ pub fn step_window<I: Integrator>(
             ),
         });
     }
+    prop.model.validate()?;
     let window_ms = millis(t1 - t0);
     let table = EnvTable::sample(env, t0, t1)?;
+    // Normally three distinct steps (20, 120 and 600 s).
+    let steps: BTreeSet<i64> = pop.objects.iter().filter_map(step_ms).collect();
     let mut dcms: BTreeMap<i64, Matrix3<f64>> = BTreeMap::new();
-    for step in pop.objects.iter().filter_map(step_ms) {
+    for &step in &steps {
         for ms in sample_offsets(step, window_ms) {
             if let Entry::Vacant(slot) = dcms.entry(ms) {
                 slot.insert(env.gcrf_to_itrf_dcm(at(t0, ms))?);
             }
         }
     }
+    // Each step's rotations in sample order, so objects index them by
+    // sample number instead of looking up every sample time.
+    let grids: BTreeMap<i64, Vec<Matrix3<f64>>> = steps
+        .iter()
+        .map(|&step| {
+            let grid = sample_offsets(step, window_ms)
+                .filter_map(|ms| dcms.get(&ms).copied())
+                .collect();
+            (step, grid)
+        })
+        .collect();
 
     let window = Window {
         prop,
         table: &table,
-        dcms: &dcms,
+        grids: &grids,
         t0,
         t1,
         length_ms: window_ms,
@@ -232,8 +250,8 @@ struct Advanced {
 struct Window<'a, I: Integrator> {
     prop: &'a NumericalPropagator<I>,
     table: &'a EnvTable,
-    /// GCRF→ITRF rotations keyed by milliseconds since `t0`.
-    dcms: &'a BTreeMap<i64, Matrix3<f64>>,
+    /// For each step (ms), the GCRF→ITRF rotation at each of its samples.
+    grids: &'a BTreeMap<i64, Vec<Matrix3<f64>>>,
     t0: Epoch,
     t1: Epoch,
     /// The window length in milliseconds.
@@ -247,12 +265,18 @@ impl<I: Integrator> Window<'_, I> {
     fn advance(&self, object: &PopObject) -> Result<Advanced, String> {
         let step = step_ms(object).ok_or_else(|| {
             format!(
-                "visibility step {} s is not a positive number of milliseconds",
+                "visibility step {} s is not between 1 ms and 1 day",
                 object.step.0
             )
         })?;
-        let offsets: Vec<i64> = sample_offsets(step, self.length_ms).collect();
-        let mut t_out: Vec<Epoch> = offsets.iter().map(|&ms| at(self.t0, ms)).collect();
+        let dcms = self
+            .grids
+            .get(&step)
+            .ok_or_else(|| format!("no GCRF to ITRF rotations cached for step {step} ms"))?;
+        let mut t_out: Vec<Epoch> = sample_offsets(step, self.length_ms)
+            .map(|ms| at(self.t0, ms))
+            .collect();
+        let samples = t_out.len();
         if self.t1 > self.t0 {
             t_out.push(self.t1);
         }
@@ -261,17 +285,13 @@ impl<I: Integrator> Window<'_, I> {
             .propagate(self.table, &object.state, &object.body, &t_out)
             .map_err(|e| e.to_string())?;
         let mut visible = 0_u64;
-        for (ms, state) in offsets.iter().zip(&states) {
-            let dcm = self
-                .dcms
-                .get(ms)
-                .ok_or_else(|| format!("no GCRF to ITRF rotation cached for offset {ms} ms"))?;
+        for (dcm, state) in dcms.iter().zip(&states) {
             let r_itrf = dcm * state.position_km;
             visible += self.sites.iter().filter(|site| site.sees(&r_itrf)).count() as u64;
         }
         Ok(Advanced {
             state: states.last().copied().unwrap_or(object.state),
-            samples: offsets.len() as u64,
+            samples: samples as u64,
             visible,
         })
     }
