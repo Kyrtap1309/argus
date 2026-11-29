@@ -12,8 +12,8 @@ the NAIF Earth-orientation kernel `earth_latest_high_prec.bpc` of that date.
 | TEME → GCRF → ITRF (`frames.rs`) | Vallado, *Fundamentals of Astrodynamics and Applications*, Example 3-15 | 0.02 km per component | GCRF residual (+0.000722, +0.000691, −0.001242) km, norm 0.001594 km; ITRF residual (−0.000006, +0.000533, −0.000661) km, norm 0.000849 km |
 | Two-body vs Kepler, 7000 km circular orbit at 51.6°, 10 periods (`numerical.rs`) | analytic Kepler orbit | 1e-3 km | final position error 3.463e-6 km |
 | J2 node regression, 7000 km, e = 0.001, i = 51.6°, 10 days (`numerical.rs`) | secular rate −3/2·n·J2·(R⊕/p)²·cos i (Montenbruck & Gill, *Satellite Orbits*) | 1 % | fitted −4.484682°/day against −4.481298°/day, relative error 7.552e-4 |
-| Energy conservation, zonal J2–J6 with a fixed pole, 1 day (`numerical.rs`) | specific energy including the zonal potential is constant | 1e-9 relative | largest relative change 1.278e-10 |
-| Sun direction at 2026-11-29T00:00 UTC (`numerical.rs`) | *Astronomical Almanac* low-precision solar coordinates | 1° | 0.371° from the almanac direction (RA 244.531°, Dec −21.373°) |
+| Energy conservation, zonal J2–J6 with a fixed pole, 1 day, hourly samples (`numerical.rs`) | specific energy including the zonal potential is constant | 1e-9 relative | largest relative change 1.278e-10 |
+| Sun direction at 2026-11-29T00:00 UTC (`numerical.rs`) | *Astronomical Almanac* low-precision solar coordinates | 1° | ANISE GCRF RA 244.531°, Dec −21.373°: 0.371° from the almanac (RA 244.924°, Dec −21.435°, of date), mostly the precession since J2000 (about 0.35°) |
 | Visibility kernel vs ANISE look angles, 200 random sites and LEO/GEO targets (`population.rs`) | ANISE `azimuth_elevation_range_sez` | identical visible/not-visible decision | all 200 cases agree |
 
 ## Method
@@ -30,7 +30,8 @@ samples against the analytic rate evaluated at the averaged osculating
 elements. The visibility check is a property test: each random target is
 placed by azimuth and elevation from a random site, half of them within 0.5°
 of the elevation mask, and the fast visibility kernel must reach the same
-decision as ANISE's look angles; cases within 1e-3° of the mask are excluded.
+decision as ANISE's look angles; cases within 1e-3° of the mask or 1e-6 km
+of the range limit are excluded.
 The integrator tolerances and the dense-output correction behind the energy
 result are recorded in [ADR 0012](adr/0012-integrator.md).
 
