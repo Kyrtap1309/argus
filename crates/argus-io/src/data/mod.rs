@@ -1,0 +1,55 @@
+//! The data directory: pinned kernels, dated snapshots and their verification.
+//!
+//! Layout of a data directory:
+//!
+//! - `<name>` for every pinned file of the [`Manifest`] (for example `de440s.bsp`);
+//! - `snapshots/<prefix>-<stamp>.<ext>` for every [`Snapshot`], each with a
+//!   `<file>.sha256` sidecar holding its SHA-256.
+
+mod dir;
+mod manifest;
+mod snapshot;
+mod verify;
+
+use std::path::PathBuf;
+
+pub use dir::{DataFiles, locate, resolve_dir, resolve_dir_with};
+pub use manifest::{Manifest, PinnedFile};
+pub use snapshot::{Snapshot, SnapshotKind, latest_snapshot, save_snapshot};
+pub use verify::{FileStatus, sha256_file, verify};
+
+/// An error while resolving, reading or writing the data directory.
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    /// A required data file is absent; `fix` is the command that fetches it.
+    #[error("missing data file `{name}`; run `{fix}`")]
+    Missing {
+        /// The missing file (a pinned file name or a snapshot prefix).
+        name: String,
+        /// The exact `argus data fetch …` command that provides it.
+        fix: String,
+    },
+    /// No data directory was given and the platform has none.
+    #[error(
+        "no data directory: pass `--data-dir` or set `ARGUS_DATA_DIR` (no platform data directory found)"
+    )]
+    NoDataDir,
+    /// The data manifest is not valid TOML of the expected shape.
+    #[error("invalid data manifest: {0}")]
+    Manifest(#[from] toml::de::Error),
+    /// A file system operation failed.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The path being read or written.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+}
+
+impl DataError {
+    fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
+        let path = path.into();
+        move |source| Self::Io { path, source }
+    }
+}

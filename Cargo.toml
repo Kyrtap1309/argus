@@ -15,10 +15,16 @@ repository = "https://github.com/Kyrtap1309/argus"
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
+directories = "6.0.0"
 hifitime = "4.3.2"
 insta = "1.49.0"
 nalgebra = "0.35.0"
 predicates = "3.1.4"
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.2"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

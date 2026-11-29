@@ -1,1 +1,3 @@
 //! Scenario files, CCSDS, Parquet, replay files, reports and the data manifest.
+
+pub mod data;

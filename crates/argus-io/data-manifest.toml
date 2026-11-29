@@ -1,0 +1,13 @@
+# Pinned data files (ADR 0011). Each is fetched once and checked by SHA-256.
+
+[[files]]
+name = "de440s.bsp"
+url = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp"
+sha256 = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2"
+size = 32726016
+
+[[files]]
+name = "pck11.pca"
+url = "https://public-data.nyxspace.com/anise/v0.10/pck11.pca"
+sha256 = "d585b8a04717d8a25195dc6357066a1de125a9cb300c1e224582fd9e443303e3"
+size = 37806
