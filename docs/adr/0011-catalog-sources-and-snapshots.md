@@ -33,3 +33,11 @@ update with HTTP 403 and firewalls clients after repeated errors.
 - Runs are reproducible from a named snapshot without pinning live data.
 - The demo works without an account; full scale needs Space-Track.
 - Snapshots may hold different object counts; reports state the source.
+
+## Amendments
+
+- 2026-11-29: the Earth orientation file `earth_latest_high_prec.bpc`
+  changes about twice a week and NAIF deletes superseded dated copies, so it
+  uses the same dated-snapshot mechanism as the catalog; its hash is recorded
+  in `run.json`. Only `de440s.bsp` and `pck11.pca` are pinned in the
+  manifest. Amended in place: not yet released.

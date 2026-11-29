@@ -134,8 +134,9 @@ column.
 ### 3.4 External data
 
 `argus data fetch` downloads pinned, checksummed files listed in a committed
-manifest — `de440s.bsp`, `earth_latest_high_prec.bpc`, `pck11.pca` and the
-JPL EOP file — and catalog snapshots (ADR 0011), into the platform data
+manifest — `de440s.bsp` and `pck11.pca` — plus dated, hashed snapshots of
+the Earth orientation file `earth_latest_high_prec.bpc` (which also carries
+UT1 and polar motion) and of the catalog (ADR 0011), into the platform data
 directory (overridable with `--data-dir` / `ARGUS_DATA_DIR`). Downloads
 respect provider limits. Only a ~100-object CelesTrak snapshot, attributed,
 is committed for tests and the demo. CI caches the data directory.
