@@ -15,8 +15,11 @@ workspace = true
 anise.workspace = true
 argus-core = { path = "../argus-core" }
 nalgebra.workspace = true
+sgp4.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 argus-io = { path = "../argus-io" }
 proptest.workspace = true
+serde.workspace = true
+toml.workspace = true

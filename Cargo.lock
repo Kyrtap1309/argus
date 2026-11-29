@@ -108,7 +108,10 @@ dependencies = [
  "argus-io",
  "nalgebra",
  "proptest",
+ "serde",
+ "sgp4",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
