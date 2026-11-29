@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 anise.workspace = true
 argus-core = { path = "../argus-core" }
+differential-equations = { workspace = true, features = ["nalgebra"] }
 nalgebra.workspace = true
 sgp4.workspace = true
 thiserror.workspace = true

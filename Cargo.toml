@@ -16,6 +16,7 @@ anise = { version = "0.10.6", default-features = false }
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
+differential-equations = "0.7.0"
 directories = "6.0.0"
 hifitime = "4.3.2"
 insta = "1.49.0"

@@ -106,6 +106,7 @@ dependencies = [
  "anise",
  "argus-core",
  "argus-io",
+ "differential-equations",
  "nalgebra",
  "proptest",
  "serde",
@@ -531,6 +532,28 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
+name = "differential-equations"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86fe8ca0920655c3e1add6f0f4365cf549266b6cae435a9ae6b0c33c77158e30"
+dependencies = [
+ "differential-equations-derive",
+ "nalgebra",
+ "simba",
+]
+
+[[package]]
+name = "differential-equations-derive"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e108afdd2ae6f865985813985041c1892e55994f5b79fc4def2dd8c6a4d417b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "difflib"

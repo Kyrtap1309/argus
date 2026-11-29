@@ -3,6 +3,7 @@
 mod env;
 mod error;
 mod frames;
+pub mod numerical;
 mod sgp4;
 mod site;
 

@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use anise::constants::frames::{EARTH_ITRF93, EARTH_J2000, GCRF};
+use anise::constants::frames::{EARTH_ITRF93, GCRF, MOON_J2000, SUN_J2000};
 use anise::constants::orientations::ITRF93;
 use anise::prelude::{Almanac, Frame, Orbit};
 use argus_core::Epoch;
 use argus_core::frame::Gcrf;
 use argus_core::state::State;
 use argus_core::units::{Deg, Km, KmPerS};
-use nalgebra::Matrix3;
+use nalgebra::{Matrix3, Vector3};
 
 use crate::error::Coverage;
 use crate::{AniseFrame, AstroError, Look, Site};
@@ -19,8 +19,6 @@ pub struct Environment {
     almanac: Almanac,
     /// `EARTH_ITRF93` with its shape and gravitational parameter.
     itrf93: Frame,
-    /// `EARTH_J2000` with its shape and gravitational parameter.
-    earth_j2000: Frame,
     /// The span of the ITRF93 orientation in the Earth-orientation kernel.
     coverage: Coverage,
 }
@@ -29,7 +27,6 @@ impl std::fmt::Debug for Environment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Environment")
             .field("itrf93", &self.itrf93)
-            .field("earth_j2000", &self.earth_j2000)
             .field("coverage", &self.coverage)
             .finish_non_exhaustive()
     }
@@ -62,7 +59,6 @@ impl Environment {
             })
         };
         let itrf93 = frame_info(EARTH_ITRF93)?;
-        let earth_j2000 = frame_info(EARTH_J2000)?;
         let (start, end) = almanac.bpc_domain(ITRF93).map_err(|e| AstroError::Data {
             path: earth_orientation.to_path_buf(),
             message: e.to_string(),
@@ -70,16 +66,8 @@ impl Environment {
         Ok(Self {
             almanac,
             itrf93,
-            earth_j2000,
             coverage: Coverage { start, end },
         })
-    }
-
-    /// `EARTH_J2000` with the Earth's shape and gravitational parameter from
-    /// the loaded constants.
-    #[must_use]
-    pub fn earth_j2000(&self) -> Frame {
-        self.earth_j2000
     }
 
     /// Transforms a state from frame `A` to frame `B` at its own epoch.
@@ -111,6 +99,44 @@ impl Environment {
             .rotate(GCRF, EARTH_ITRF93, epoch)
             .map(|dcm| dcm.rot_mat)
             .map_err(|e| AstroError::from_orientation(&e, epoch, self.coverage))
+    }
+
+    /// The geometric position of the Sun relative to the Earth, in GCRF (km).
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::Anise`] if the ephemeris does not cover `epoch`.
+    pub fn sun_gcrf_km(&self, epoch: Epoch) -> Result<Vector3<f64>, AstroError> {
+        self.body_gcrf_km(SUN_J2000, epoch)
+    }
+
+    /// The geometric position of the Moon relative to the Earth, in GCRF (km).
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::Anise`] if the ephemeris does not cover `epoch`.
+    pub fn moon_gcrf_km(&self, epoch: Epoch) -> Result<Vector3<f64>, AstroError> {
+        self.body_gcrf_km(MOON_J2000, epoch)
+    }
+
+    /// The Earth's rotation pole (the ITRF93 z-axis) as a GCRF unit vector.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::OutsideCoverage`] if the Earth-orientation data does not
+    /// cover the epoch, or [`AstroError::Anise`] for other ANISE failures.
+    pub fn earth_pole_gcrf(&self, epoch: Epoch) -> Result<Vector3<f64>, AstroError> {
+        // The DCM's rows are the ITRF axes expressed in GCRF.
+        let dcm = self.gcrf_to_itrf_dcm(epoch)?;
+        Ok(dcm.row(2).transpose().normalize())
+    }
+
+    /// The geometric position of `body`'s centre relative to the Earth, in GCRF.
+    fn body_gcrf_km(&self, body: Frame, epoch: Epoch) -> Result<Vector3<f64>, AstroError> {
+        self.almanac
+            .transform(body, GCRF, epoch, None)
+            .map(|state| state.radius_km)
+            .map_err(|e| AstroError::from_almanac(&e, epoch, self.coverage))
     }
 
     /// Azimuth, elevation, range and range rate of `target` seen from `site`

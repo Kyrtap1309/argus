@@ -24,3 +24,28 @@ analytic J2 secular rates.
 - One `nalgebra` version across the workspace.
 - If the crate proves unreliable, swapping to `ode_solvers` or an own DOP853
   touches one module; the validation tests carry over unchanged.
+
+## Validation
+
+2026-11-29, `crates/argus-astro/tests/numerical.rs`, `Dop853::default()`
+(rtol 1e-10, atol 1e-9 km and km/s):
+
+- **Two-body vs Kepler:** 7000 km circular orbit at 51.6°, 10 periods.
+  Final position error 3.5e-6 km (limit 1e-3 km).
+- **J2 node regression:** 7000 km, e = 0.001, i = 51.6°, 10 days, 60 s
+  samples. Fitted RAAN rate −4.484682°/day against the analytic
+  −3/2·n·J2·(R⊕/p)²·cos i = −4.481298°/day (from the averaged osculating
+  a, e, i): relative error 7.6e-4 (limit 1%).
+- **Energy:** zonal J2–J6 with a fixed pole, 1 day, hourly samples. Largest
+  relative change in specific energy, zonal potential included: 1.3e-10
+  (limit 1e-9).
+
+`differential-equations` 0.7.0 evaluates DOP853's dense-output polynomial
+with `s` and `1 − s` swapped in its correction part (`conpar`). Its
+`t_eval` output was about 1000 times less accurate than the step points
+(3.3e-6 against 5.0e-9 on a harmonic oscillator; 3.3e-8 relative energy
+change in the energy check above). `Dop853` therefore collects outputs with
+its own solout, which recovers the two affected coefficients from the
+crate's interpolant and corrects it (error 6.2e-9 on the same oscillator).
+This workaround is confined to `numerical/integrator.rs` and should be
+removed once the crate is fixed.
