@@ -56,3 +56,27 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 expect_used = "warn"
 unwrap_used = "warn"
+
+# The numeric hot path is optimised in dev and test builds too, so the
+# data-backed tests and `bench-gate --quick` run in reasonable time. Only
+# opt-level changes: debug assertions and overflow checks stay on.
+[profile.dev.package.argus-astro]
+opt-level = 3
+
+[profile.dev.package.argus-core]
+opt-level = 3
+
+[profile.dev.package.anise]
+opt-level = 3
+
+[profile.dev.package.differential-equations]
+opt-level = 3
+
+[profile.dev.package.hifitime]
+opt-level = 3
+
+[profile.dev.package.nalgebra]
+opt-level = 3
+
+[profile.dev.package.sgp4]
+opt-level = 3

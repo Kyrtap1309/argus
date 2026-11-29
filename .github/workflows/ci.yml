@@ -91,20 +91,24 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - id: week
-        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      # A daily key: a day's first run fetches a fresh Earth-orientation
+      # snapshot and saves it; later runs that day hit the cache.
+      - id: day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.ARGUS_DATA_DIR }}
-          key: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-${{ steps.week.outputs.week }}
+          key: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-${{ steps.day.outputs.day }}
+          restore-keys: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-
       - run: cargo build -p argus-cli --locked
       - run: target/debug/argus data fetch pinned
       # On a cache hit the snapshot may be under 24 h old, and the fetch is
       # refused as too soon (exit 1). Only that refusal is tolerated.
       - run: |
-          if ! target/debug/argus data fetch earth-orientation 2> fetch.err; then
-            cat fetch.err >&2
-            grep -q '^not fetched: ' fetch.err
+          err="$RUNNER_TEMP/fetch.err"
+          if ! target/debug/argus data fetch earth-orientation 2> "$err"; then
+            cat "$err" >&2
+            grep -q '^not fetched: ' "$err"
           fi
       - run: target/debug/argus data verify
       - run: cargo test --workspace --locked

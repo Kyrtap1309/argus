@@ -372,6 +372,7 @@ fn run_children(options: &Options) -> Result<Value, String> {
         }
         cmd.args(["--threads", &threads.to_string(), "--out"])
             .arg(&out)
+            // For the record only: the child builds its own pool from --threads.
             .env("RAYON_NUM_THREADS", threads.to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
