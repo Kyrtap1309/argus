@@ -1,7 +1,8 @@
 //! The ODE integrator behind the truth propagator (ADR 0012).
 
+use differential_equations::ode::solve_ode;
 use differential_equations::prelude::{
-    ControlFlag, ExplicitRungeKutta, IVP, Interpolation, ODE, Solout, Solution,
+    ControlFlag, ExplicitRungeKutta, Interpolation, ODE, Solout, Solution,
 };
 use nalgebra::Vector6;
 
@@ -75,17 +76,20 @@ impl Integrator for Dop853 {
             // The checks above leave t0 as the only output time.
             return Ok(vec![y0]);
         }
-        let method = ExplicitRungeKutta::dop853()
+        let mut method = ExplicitRungeKutta::dop853()
             .rtol(self.rtol)
             .atol(self.atol)
             .max_steps(self.max_steps);
-        let solution = IVP::ode(&Closure(rhs), t0, tf, y0)
-            .solout(DenseOutput::new(t_out))
-            .method(method)
-            .solve()
-            .map_err(|e| AstroError::Integration {
-                message: e.to_string(),
+        let mut output = DenseOutput::new(t_out);
+        let solution =
+            solve_ode(&mut method, &Closure(rhs), t0, tf, &y0, &mut output).map_err(|e| {
+                AstroError::Integration {
+                    message: e.to_string(),
+                }
             })?;
+        if let Some(message) = output.failure {
+            return Err(AstroError::Integration { message });
+        }
         if solution.y.len() != t_out.len() {
             return Err(AstroError::Integration {
                 message: format!(
@@ -134,11 +138,17 @@ const PROBES: [f64; 3] = [0.1, 0.25, 0.4];
 struct DenseOutput<'a> {
     t_out: &'a [f64],
     next: usize,
+    /// Why output stopped early, if it did.
+    failure: Option<String>,
 }
 
 impl<'a> DenseOutput<'a> {
     fn new(t_out: &'a [f64]) -> Self {
-        Self { t_out, next: 0 }
+        Self {
+            t_out,
+            next: 0,
+            failure: None,
+        }
     }
 }
 
@@ -166,12 +176,13 @@ impl Solout<f64, Vector6<f64>> for DenseOutput<'_> {
                 let coefficients = match correction {
                     Some(c) => c,
                     None => match recover_c5_c7(t_prev, h, y_prev, y_curr, interpolator) {
-                        Some(c) => *correction.insert(c),
-                        None => return ControlFlag::Terminate,
+                        Ok(c) => *correction.insert(c),
+                        Err(message) => return self.fail(message),
                     },
                 };
-                let Ok(y_bug) = interpolator.interpolate(t) else {
-                    return ControlFlag::Terminate;
+                let y_bug = match interpolator.interpolate(t) {
+                    Ok(y) => y,
+                    Err(e) => return self.fail(format!("dense output at t = {t} s: {e}")),
                 };
                 let s = (t - t_prev) / h;
                 let u = s * (1.0 - s);
@@ -186,15 +197,27 @@ impl Solout<f64, Vector6<f64>> for DenseOutput<'_> {
     }
 }
 
+impl DenseOutput<'_> {
+    /// Records why output stops and stops the integration.
+    fn fail(&mut self, message: String) -> ControlFlag<f64, Vector6<f64>> {
+        self.failure = Some(message);
+        ControlFlag::Terminate
+    }
+}
+
 /// Recovers `c₅` and `c₇` of the step `[t_prev, t_prev + h]` from the
-/// solver's interpolant, or `None` if it refuses a probe time.
+/// solver's interpolant.
+///
+/// # Errors
+///
+/// The solver's message if it refuses a probe time.
 fn recover_c5_c7<I>(
     t_prev: f64,
     h: f64,
     y_prev: &Vector6<f64>,
     y_curr: &Vector6<f64>,
     interpolator: &mut I,
-) -> Option<(Vector6<f64>, Vector6<f64>)>
+) -> Result<(Vector6<f64>, Vector6<f64>), String>
 where
     I: Interpolation<f64, Vector6<f64>> + ?Sized,
 {
@@ -205,8 +228,14 @@ where
     for (k, s) in PROBES.into_iter().enumerate() {
         let w = 2.0 * s - 1.0;
         u[k] = s * (1.0 - s);
-        let ahead = interpolator.interpolate(t_prev + s * h).ok()?;
-        let behind = interpolator.interpolate(t_prev + (1.0 - s) * h).ok()?;
+        let probe = |t: f64| format!("dense-output probe at t = {t} s");
+        let (t_ahead, t_behind) = (t_prev + s * h, t_prev + (1.0 - s) * h);
+        let ahead = interpolator
+            .interpolate(t_ahead)
+            .map_err(|e| format!("{}: {e}", probe(t_ahead)))?;
+        let behind = interpolator
+            .interpolate(t_behind)
+            .map_err(|e| format!("{}: {e}", probe(t_behind)))?;
         q[k] = (ahead - behind - w * c1) / (w * u[k]);
     }
     // Divided differences of q over u: the second is −c₇, and the first,
@@ -215,12 +244,43 @@ where
     let d12 = (q[2] - q[1]) / (u[2] - u[1]);
     let c7 = -(d12 - d01) / (u[2] - u[0]);
     let c5 = -(d01 + c7 * (u[0] + u[1]));
-    Some((c5, c7))
+    Ok((c5, c7))
 }
 
 #[cfg(test)]
 mod tests {
+    use differential_equations::error::Error;
+    use differential_equations::prelude::IVP;
+
     use super::*;
+
+    /// An interpolator that refuses every request.
+    struct Refusing;
+
+    impl Interpolation<f64, Vector6<f64>> for Refusing {
+        fn interpolate(&mut self, t_interp: f64) -> Result<Vector6<f64>, Error<f64, Vector6<f64>>> {
+            Err(Error::OutOfBounds {
+                t_interp,
+                t_prev: 0.0,
+                t_curr: 0.0,
+            })
+        }
+    }
+
+    #[test]
+    fn interpolation_failure_keeps_its_cause() {
+        let t_out = [0.5];
+        let mut output = DenseOutput::new(&t_out);
+        let y = Vector6::zeros();
+        let flag = output.solout(1.0, 0.0, &y, &y, &mut Refusing, &mut Solution::new());
+        assert!(matches!(flag, ControlFlag::Terminate));
+        let message = output.failure.unwrap();
+        assert!(
+            message.contains("dense-output probe at t = 0.1 s"),
+            "{message}"
+        );
+        assert!(message.contains("Interpolation error"), "{message}");
+    }
 
     /// The harmonic oscillator x'' = −x in each of three axes.
     fn oscillator(_t: f64, y: &Vector6<f64>) -> Vector6<f64> {

@@ -1,7 +1,7 @@
 //! The spacecraft's ballistic and radiation-pressure coefficients.
 
-/// The reference density of the B* definition: ρ₀ = 2.461e-5 kg/m³ times one
-/// Earth radius, in kg·m⁻²·R⊕⁻¹.
+/// The reference density of the B* definition, ρ₀ = 0.15696615 kg·m⁻²·R⊕⁻¹
+/// (2.461e-5 kg/m³ with the Earth radius in km: 2.461e-5 × 6378.135).
 const RHO0: f64 = 0.156_966_15;
 /// Cd·A/m used when B* is unusable (m²/kg).
 const DEFAULT_CD_AREA_MASS: f64 = 0.022;

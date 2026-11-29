@@ -344,3 +344,29 @@ fn truth_model_runs_with_environment() {
         (out[11].position_km - sgp4_end.position_km).norm()
     );
 }
+
+/// The Astronomical Almanac's low-precision Sun (good to 0.01° for
+/// 1950–2050) at 2026-11-29T00:00 UTC, n = 9828.5 days after J2000:
+/// L = 280.460° + 0.9856474° n, g = 357.528° + 0.9856003° n,
+/// λ = L + 1.915° sin g + 0.020° sin 2g, ε = 23.439° − 4e-7° n, giving
+/// RA 244.924°, Dec −21.435° (of date; precession since J2000 is about
+/// 0.35° in RA, well inside the 1° check).
+#[test]
+fn sun_direction_matches_almanac() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let (ra, dec) = (244.924_f64.to_radians(), (-21.435_f64).to_radians());
+    let want = Vector3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
+    let got = env.sun_gcrf_km(epoch()).unwrap().normalize();
+    let separation = got.dot(&want).clamp(-1.0, 1.0).acos().to_degrees();
+    println!(
+        "Sun RA {:.3} deg, Dec {:.3} deg, {separation:.3} deg from the almanac",
+        got.y.atan2(got.x).to_degrees().rem_euclid(360.0),
+        got.z.asin().to_degrees()
+    );
+    assert!(
+        separation < 1.0,
+        "Sun {separation} deg from the almanac direction"
+    );
+}
