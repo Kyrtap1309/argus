@@ -1,9 +1,15 @@
 //! The HTTP client behind `argus data fetch`.
 
 use std::fmt;
+use std::time::Duration;
 
 /// The `User-Agent` sent with every request.
 const USER_AGENT: &str = concat!("argus/", env!("CARGO_PKG_VERSION"));
+
+/// The time allowed to open a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The time allowed for a whole request, body included.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The largest response body read, in bytes (`de440s.bsp` is about 32 MB).
 const MAX_BODY: u64 = 256 * 1024 * 1024;
@@ -61,7 +67,8 @@ pub trait Http {
 }
 
 /// The real client: a `ureq` agent with a cookie store (for the Space-Track
-/// session), rustls with bundled roots, and the Argus `User-Agent`.
+/// session), rustls with bundled roots, the Argus `User-Agent`, a 30 s
+/// connect timeout and a 300 s limit per request.
 #[derive(Debug)]
 pub struct UreqHttp {
     agent: ureq::Agent,
@@ -74,6 +81,8 @@ impl UreqHttp {
         let config = ureq::Agent::config_builder()
             .user_agent(USER_AGENT)
             .http_status_as_error(false)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(REQUEST_TIMEOUT))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

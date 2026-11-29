@@ -1,7 +1,9 @@
 //! Downloading pinned files and snapshots within the providers' limits.
 //!
-//! Every fetch stops at the first non-200 response and never retries. A
-//! URL is recorded in the [`FetchLog`] only after the whole fetch succeeded.
+//! Every fetch stops at the first non-200 response and never retries. Every
+//! URL that got a response is recorded in the [`FetchLog`], whether the fetch
+//! succeeded or not, and a non-200 blocks every URL of that provider for the
+//! provider's interval. Snapshots are written only after a full success.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,7 +16,7 @@ use serde_json::Value;
 
 use super::verify::sha256_bytes;
 use super::{
-    DataError, Http, HttpError, Manifest, PinnedFile, Snapshot, SnapshotKind,
+    DataError, Http, HttpError, HttpResponse, Manifest, PinnedFile, Snapshot, SnapshotKind,
     SpaceTrackCredentials, save_snapshot, sha256_file,
 };
 
@@ -39,6 +41,9 @@ pub const SPACETRACK_LOGIN_URL: &str = "https://www.space-track.org/ajaxauth/log
 /// The Space-Track GP query: every object not decayed, with an epoch in the
 /// last 30 days, in OMM JSON.
 pub const SPACETRACK_QUERY_URL: &str = "https://www.space-track.org/basicspacedata/query/class/gp/decay_date/null-val/epoch/%3Enow-30/orderby/norad_cat_id/format/json";
+
+/// The body `CelesTrak` sends with HTTP 200 for a group with no elements.
+const CELESTRAK_NO_DATA: &[u8] = b"No GP data found";
 
 /// The fetch log file in the data directory.
 const FETCH_LOG: &str = "fetch-log.toml";
@@ -66,13 +71,17 @@ pub enum FetchError {
     /// The server answered with a status other than 200.
     #[error(
         "`{url}` answered HTTP {status}; stopped without retrying. Check the URL or \
-         credentials, and wait for the provider's limit before running `argus data fetch` again"
+         credentials{}",
+        retry_hint(next_allowed.as_deref())
     )]
     Status {
         /// The requested URL.
         url: String,
         /// The HTTP status code.
         status: u16,
+        /// When this provider may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`;
+        /// `None` for sources without a download limit (pinned files).
+        next_allowed: Option<String>,
     },
     /// Space-Track answered the login with 200 but reported a failed login.
     #[error(
@@ -104,11 +113,11 @@ pub enum FetchError {
     Data(#[from] DataError),
 }
 
-/// When each URL was last fetched successfully, stored as `fetch-log.toml`
-/// in the data directory.
+/// When each URL last got a response (success or refusal), stored as
+/// `fetch-log.toml` in the data directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FetchLog {
-    last_success: BTreeMap<String, Epoch>,
+    last_attempt: BTreeMap<String, Epoch>,
 }
 
 /// The on-disk form of [`FetchLog`].
@@ -116,7 +125,7 @@ pub struct FetchLog {
 #[serde(deny_unknown_fields)]
 struct FetchLogFile {
     #[serde(default)]
-    last_success: BTreeMap<String, String>,
+    last_attempt: BTreeMap<String, String>,
 }
 
 impl FetchLog {
@@ -138,13 +147,13 @@ impl FetchLog {
             reason,
         };
         let file: FetchLogFile = toml::from_str(&text).map_err(|e| invalid(e.to_string()))?;
-        let mut last_success = BTreeMap::new();
-        for (url, time) in file.last_success {
+        let mut last_attempt = BTreeMap::new();
+        for (url, time) in file.last_attempt {
             let epoch = Epoch::from_str(&time)
                 .map_err(|e| invalid(format!("`{url}`: invalid time `{time}`: {e}")))?;
-            last_success.insert(url, epoch);
+            last_attempt.insert(url, epoch);
         }
-        Ok(Self { last_success })
+        Ok(Self { last_attempt })
     }
 
     /// Writes the log to `dir/fetch-log.toml`.
@@ -154,8 +163,8 @@ impl FetchLog {
     /// [`DataError::Io`] if the directory or file cannot be written.
     pub fn save(&self, dir: &Path) -> Result<(), DataError> {
         let file = FetchLogFile {
-            last_success: self
-                .last_success
+            last_attempt: self
+                .last_attempt
                 .iter()
                 .map(|(url, at)| (url.clone(), utc_text(*at)))
                 .collect(),
@@ -169,16 +178,16 @@ impl FetchLog {
         fs::write(&path, text).map_err(DataError::io(&path))
     }
 
-    /// Records a successful fetch of `url` at `at`.
+    /// Records a request to `url` at `at` (or a refusal that blocks it).
     pub fn record(&mut self, url: &str, at: Epoch) {
-        self.last_success.insert(url.to_owned(), at);
+        self.last_attempt.insert(url.to_owned(), at);
     }
 
     /// When `url` may be fetched again, or `None` if it may be fetched at
-    /// `now` (never fetched, or `min_interval` has passed).
+    /// `now` (never requested, or `min_interval` has passed since).
     #[must_use]
     pub fn next_allowed(&self, url: &str, min_interval: Duration, now: Epoch) -> Option<Epoch> {
-        let next = *self.last_success.get(url)? + min_interval;
+        let next = *self.last_attempt.get(url)? + min_interval;
         (next > now).then_some(next)
     }
 
@@ -248,57 +257,63 @@ pub fn fetch_earth_orientation(
     dir: &Path,
     now: Epoch,
 ) -> Result<Snapshot, FetchError> {
-    let mut log = FetchLog::load(dir)?;
-    log.check(EARTH_ORIENTATION_URL, EARTH_ORIENTATION_INTERVAL, now)?;
-    let body = get_ok(http, EARTH_ORIENTATION_URL)?;
-    let snapshot = save_snapshot(dir, SnapshotKind::EarthOrientation, &body, now)?;
-    log.record(EARTH_ORIENTATION_URL, now);
-    log.save(dir)?;
-    Ok(snapshot)
+    let urls = [EARTH_ORIENTATION_URL];
+    limited(http, dir, now, &urls, EARTH_ORIENTATION_INTERVAL, |s| {
+        let body = s.get_ok(EARTH_ORIENTATION_URL)?;
+        Ok(save_snapshot(
+            dir,
+            SnapshotKind::EarthOrientation,
+            &body,
+            now,
+        )?)
+    })
 }
 
 /// Downloads every `CelesTrak` group, at most once per 2 h per URL, and
 /// saves their union as one JSON array: one entry per `NORAD_CAT_ID` (the
-/// one with the latest `EPOCH`), sorted by `NORAD_CAT_ID`.
+/// one with the latest `EPOCH`), sorted by `NORAD_CAT_ID`. A group answered
+/// with the plain text `No GP data found` counts as empty.
 ///
 /// # Errors
 ///
 /// [`FetchError::TooSoon`] if any group URL is too soon (no request is
-/// made), [`FetchError::Status`] at the first non-200 (no further request),
-/// [`FetchError::InvalidBody`] for a body that is not an array of GP
-/// objects, [`FetchError::Transport`] or [`FetchError::Data`].
+/// made), [`FetchError::Status`] at the first non-200 (no further request;
+/// every group is then blocked for 2 h), [`FetchError::InvalidBody`] for a
+/// body that is not an array of GP objects, [`FetchError::Transport`] or
+/// [`FetchError::Data`].
 pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapshot, FetchError> {
-    let mut log = FetchLog::load(dir)?;
-    for url in CELESTRAK_URLS {
-        log.check(url, CELESTRAK_INTERVAL, now)?;
-    }
-    let mut merged: BTreeMap<u64, Value> = BTreeMap::new();
-    for url in CELESTRAK_URLS {
-        let body = get_ok(http, url)?;
-        for element in json_array(url, &body)? {
-            let norad = norad_id(&element).ok_or_else(|| FetchError::InvalidBody {
-                url: url.to_owned(),
-                reason: "an element has no valid `NORAD_CAT_ID`".to_owned(),
-            })?;
-            let newer = merged
-                .get(&norad)
-                .is_none_or(|kept| epoch_text(&element) > epoch_text(kept));
-            if newer {
-                merged.insert(norad, element);
+    limited(http, dir, now, &CELESTRAK_URLS, CELESTRAK_INTERVAL, |s| {
+        let mut merged: BTreeMap<u64, Value> = BTreeMap::new();
+        for url in CELESTRAK_URLS {
+            let body = s.get_ok(url)?;
+            if body.trim_ascii() == CELESTRAK_NO_DATA {
+                continue;
+            }
+            for element in json_array(url, &body)? {
+                let norad = norad_id(&element).ok_or_else(|| FetchError::InvalidBody {
+                    url: url.to_owned(),
+                    reason: "an element has no valid `NORAD_CAT_ID`".to_owned(),
+                })?;
+                let newer = merged
+                    .get(&norad)
+                    .is_none_or(|kept| epoch_text(&element) > epoch_text(kept));
+                if newer {
+                    merged.insert(norad, element);
+                }
             }
         }
-    }
-    let merged: Vec<Value> = merged.into_values().collect();
-    let bytes = serde_json::to_vec(&merged).map_err(|e| FetchError::InvalidBody {
-        url: CELESTRAK_URLS[0].to_owned(),
-        reason: e.to_string(),
-    })?;
-    let snapshot = save_snapshot(dir, SnapshotKind::CatalogCelestrak, &bytes, now)?;
-    for url in CELESTRAK_URLS {
-        log.record(url, now);
-    }
-    log.save(dir)?;
-    Ok(snapshot)
+        let merged: Vec<Value> = merged.into_values().collect();
+        let bytes = serde_json::to_vec(&merged).map_err(|e| FetchError::InvalidBody {
+            url: CELESTRAK_URLS[0].to_owned(),
+            reason: e.to_string(),
+        })?;
+        Ok(save_snapshot(
+            dir,
+            SnapshotKind::CatalogCelestrak,
+            &bytes,
+            now,
+        )?)
+    })
 }
 
 /// Logs in to Space-Track and downloads the GP catalog as a new snapshot,
@@ -309,33 +324,108 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
 /// [`FetchError::TooSoon`] (no request is made); [`FetchError::Status`] or
 /// [`FetchError::LoginRejected`] if the login fails (no query is sent);
 /// [`FetchError::Status`] or [`FetchError::InvalidBody`] for the query;
-/// [`FetchError::Transport`] or [`FetchError::Data`].
+/// [`FetchError::Transport`] or [`FetchError::Data`]. After a non-200,
+/// Space-Track is blocked for 1 h.
 pub fn fetch_spacetrack(
     http: &dyn Http,
     dir: &Path,
     creds: &SpaceTrackCredentials,
     now: Epoch,
 ) -> Result<Snapshot, FetchError> {
+    let urls = [SPACETRACK_LOGIN_URL, SPACETRACK_QUERY_URL];
+    limited(http, dir, now, &urls, SPACETRACK_INTERVAL, |s| {
+        let login = s.post_form(SPACETRACK_LOGIN_URL, &creds.form())?;
+        if login.status != 200 {
+            return Err(s.refused(SPACETRACK_LOGIN_URL, login.status));
+        }
+        if login_failed(&login.body) {
+            return Err(FetchError::LoginRejected);
+        }
+        let body = s.get_ok(SPACETRACK_QUERY_URL)?;
+        json_array(SPACETRACK_QUERY_URL, &body)?;
+        Ok(save_snapshot(
+            dir,
+            SnapshotKind::CatalogSpaceTrack,
+            &body,
+            now,
+        )?)
+    })
+}
+
+/// Runs `fetch` against one rate-limited provider whose URLs are `urls`.
+///
+/// Fails with [`FetchError::TooSoon`] before any request if one of `urls`
+/// is within `interval` of its last attempt. Afterwards, whatever the
+/// outcome, records every URL that got a response, and every one of `urls`
+/// if the provider refused with a non-200, and saves the log.
+fn limited<T>(
+    http: &dyn Http,
+    dir: &Path,
+    now: Epoch,
+    urls: &[&str],
+    interval: Duration,
+    fetch: impl FnOnce(&mut Session<'_>) -> Result<T, FetchError>,
+) -> Result<T, FetchError> {
     let mut log = FetchLog::load(dir)?;
-    log.check(SPACETRACK_QUERY_URL, SPACETRACK_INTERVAL, now)?;
-
-    let login = http.post_form(SPACETRACK_LOGIN_URL, &creds.form())?;
-    if login.status != 200 {
-        return Err(FetchError::Status {
-            url: SPACETRACK_LOGIN_URL.to_owned(),
-            status: login.status,
-        });
+    for url in urls {
+        log.check(url, interval, now)?;
     }
-    if login_failed(&login.body) {
-        return Err(FetchError::LoginRejected);
+    let mut session = Session {
+        http,
+        next_allowed: utc_text(now + interval),
+        answered: Vec::new(),
+    };
+    let result = fetch(&mut session);
+    for url in &session.answered {
+        log.record(url, now);
+    }
+    if matches!(result, Err(FetchError::Status { .. })) {
+        for url in urls {
+            log.record(url, now);
+        }
+    }
+    let saved = log.save(dir);
+    let value = result?;
+    saved?;
+    Ok(value)
+}
+
+/// The requests of one [`limited`] fetch.
+struct Session<'a> {
+    http: &'a dyn Http,
+    /// When the provider may be asked again after a refusal.
+    next_allowed: String,
+    /// The URLs that got a response.
+    answered: Vec<String>,
+}
+
+impl Session<'_> {
+    /// `GET url`, requiring status 200.
+    fn get_ok(&mut self, url: &str) -> Result<Vec<u8>, FetchError> {
+        let response = self.http.get(url)?;
+        self.answered.push(url.to_owned());
+        if response.status == 200 {
+            Ok(response.body)
+        } else {
+            Err(self.refused(url, response.status))
+        }
     }
 
-    let body = get_ok(http, SPACETRACK_QUERY_URL)?;
-    json_array(SPACETRACK_QUERY_URL, &body)?;
-    let snapshot = save_snapshot(dir, SnapshotKind::CatalogSpaceTrack, &body, now)?;
-    log.record(SPACETRACK_QUERY_URL, now);
-    log.save(dir)?;
-    Ok(snapshot)
+    /// `POST url` with a form; any status is returned.
+    fn post_form(&mut self, url: &str, form: &[(&str, &str)]) -> Result<HttpResponse, FetchError> {
+        let response = self.http.post_form(url, form)?;
+        self.answered.push(url.to_owned());
+        Ok(response)
+    }
+
+    /// The error for a non-200 from this provider.
+    fn refused(&self, url: &str, status: u16) -> FetchError {
+        FetchError::Status {
+            url: url.to_owned(),
+            status,
+            next_allowed: Some(self.next_allowed.clone()),
+        }
+    }
 }
 
 /// Whether `path` exists with the size and SHA-256 of `file`.
@@ -348,7 +438,7 @@ fn is_valid(path: &Path, file: &PinnedFile) -> Result<bool, DataError> {
         && sha256_file(path)?.eq_ignore_ascii_case(&file.sha256))
 }
 
-/// `GET url`, requiring status 200.
+/// `GET url`, requiring status 200; for sources without a download limit.
 fn get_ok(http: &dyn Http, url: &str) -> Result<Vec<u8>, FetchError> {
     let response = http.get(url)?;
     if response.status == 200 {
@@ -357,6 +447,7 @@ fn get_ok(http: &dyn Http, url: &str) -> Result<Vec<u8>, FetchError> {
         Err(FetchError::Status {
             url: url.to_owned(),
             status: response.status,
+            next_allowed: None,
         })
     }
 }
@@ -389,6 +480,16 @@ fn login_failed(body: &[u8]) -> bool {
         .ok()
         .and_then(|v| v.get("Login").and_then(Value::as_str).map(str::to_owned))
         .is_some_and(|s| s.eq_ignore_ascii_case("failed"))
+}
+
+/// The end of the [`FetchError::Status`] message.
+fn retry_hint(next_allowed: Option<&str>) -> String {
+    match next_allowed {
+        Some(at) => {
+            format!(". The provider is blocked until {at}; run `argus data fetch` again after that")
+        }
+        None => ", then run `argus data fetch` again".to_owned(),
+    }
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` in UTC.

@@ -138,16 +138,84 @@ fn fetch_stops_at_first_non_200() {
 
     let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
 
-    assert!(
-        matches!(err, FetchError::Status { status: 403, ref url } if url == CELESTRAK_URLS[1]),
-        "{err:?}"
-    );
+    match &err {
+        FetchError::Status {
+            url,
+            status: 403,
+            next_allowed,
+        } => {
+            assert_eq!(url, CELESTRAK_URLS[1]);
+            assert_eq!(next_allowed.as_deref(), Some("2026-11-29T14:00:00Z"));
+        }
+        other => panic!("expected Status 403, got {other:?}"),
+    }
+    assert!(err.to_string().contains("2026-11-29T14:00:00Z"), "{err}");
     assert_eq!(http.requests().len(), 2);
     assert_eq!(
         latest_snapshot(dir.path(), SnapshotKind::CatalogCelestrak).unwrap(),
         None
     );
-    assert!(!dir.path().join("fetch-log.toml").exists());
+
+    let again = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
+    assert!(
+        matches!(again, FetchError::TooSoon { ref next_allowed, .. } if next_allowed == "2026-11-29T14:00:00Z"),
+        "{again:?}"
+    );
+    assert_eq!(http.requests().len(), 2);
+}
+
+#[test]
+fn refusal_blocks_every_url_of_the_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new(vec![ok("[]"), status(403)]);
+
+    fetch_celestrak(&http, dir.path(), now()).unwrap_err();
+
+    let log = FetchLog::load(dir.path()).unwrap();
+    let in_an_hour = now() + Duration::from_hours(1.0);
+    for url in CELESTRAK_URLS {
+        assert_eq!(
+            log.next_allowed(url, Duration::from_hours(2.0), in_an_hour),
+            Some(now() + Duration::from_hours(2.0)),
+            "{url}"
+        );
+    }
+    let later = now() + Duration::from_hours(2.0);
+    let http = FakeHttp::new((0..CELESTRAK_URLS.len()).map(|_| ok("[]")).collect());
+    fetch_celestrak(&http, dir.path(), later).unwrap();
+    assert_eq!(http.requests().len(), CELESTRAK_URLS.len());
+}
+
+#[test]
+fn spacetrack_refusal_blocks_for_an_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new(vec![ok(r#""""#), status(401)]);
+
+    let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
+
+    assert!(
+        matches!(err, FetchError::Status { status: 401, next_allowed: Some(ref at), .. } if at == "2026-11-29T13:00:00Z"),
+        "{err:?}"
+    );
+    let again = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
+    assert!(matches!(again, FetchError::TooSoon { .. }), "{again:?}");
+    assert_eq!(http.requests().len(), 2);
+}
+
+#[test]
+fn celestrak_no_gp_data_body_is_an_empty_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut responses = vec![
+        ok(r#"[{"NORAD_CAT_ID":25544,"EPOCH":"2026-11-29T08:00:00.000000"}]"#),
+        ok("No GP data found\n"),
+    ];
+    responses.extend((2..CELESTRAK_URLS.len()).map(|_| ok("[]")));
+    let http = FakeHttp::new(responses);
+
+    let snapshot = fetch_celestrak(&http, dir.path(), now()).unwrap();
+
+    let merged: Vec<Value> = serde_json::from_slice(&fs::read(&snapshot.path).unwrap()).unwrap();
+    assert_eq!(merged.len(), 1);
 }
 
 #[test]
@@ -282,7 +350,7 @@ fn celestrak_groups_are_merged_and_deduplicated() {
 #[test]
 fn celestrak_body_that_is_not_a_json_array_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let http = FakeHttp::new(vec![ok("No GP data found")]);
+    let http = FakeHttp::new(vec![ok("<html>maintenance</html>")]);
 
     let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
 
@@ -327,7 +395,7 @@ fn spacetrack_login_refused_sends_no_query() {
     let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
 
     assert!(
-        matches!(err, FetchError::Status { status: 401, ref url } if url == SPACETRACK_LOGIN_URL),
+        matches!(err, FetchError::Status { status: 401, ref url, .. } if url == SPACETRACK_LOGIN_URL),
         "{err:?}"
     );
     assert_eq!(http.requests().len(), 1);
@@ -342,7 +410,10 @@ fn spacetrack_failed_login_body_sends_no_query() {
 
     assert!(matches!(err, FetchError::LoginRejected), "{err:?}");
     assert_eq!(http.requests().len(), 1);
-    assert!(!dir.path().join("fetch-log.toml").exists());
+    // The attempt is logged (so a retry waits an hour), without the password.
+    assert_no_secret(&fs::read_to_string(dir.path().join("fetch-log.toml")).unwrap());
+    let again = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
+    assert!(matches!(again, FetchError::TooSoon { .. }), "{again:?}");
 }
 
 #[test]
