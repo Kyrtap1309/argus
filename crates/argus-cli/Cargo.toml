@@ -12,7 +12,11 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+argus-core = { path = "../argus-core" }
+argus-io = { path = "../argus-io" }
 clap.workspace = true
+miette.workspace = true
+thiserror.workspace = true
 
 [[bin]]
 name = "argus"
@@ -21,3 +25,4 @@ path = "src/main.rs" # the binary name differs from the package name
 [dev-dependencies]
 assert_cmd.workspace = true
 predicates.workspace = true
+tempfile.workspace = true

@@ -55,8 +55,11 @@ pub enum DataError {
         /// What is wrong with it.
         reason: String,
     },
-    /// A file system operation failed.
-    #[error("{}: {source}", path.display())]
+    /// A file system operation failed. The cause is only the [`source`]
+    /// (not repeated in the message), so a report shows it once.
+    ///
+    /// [`source`]: std::error::Error::source
+    #[error("cannot access `{}`", path.display())]
     Io {
         /// The path being read or written.
         path: PathBuf,

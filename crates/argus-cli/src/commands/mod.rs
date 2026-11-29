@@ -1,0 +1,85 @@
+//! The subcommands of `argus` and what they share.
+
+pub mod data;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::Subcommand;
+
+use crate::error::CliError;
+
+/// The subcommands of `argus`.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Fetch and verify reference data and catalog snapshots.
+    Data(data::DataArgs),
+}
+
+/// The options given before (or after) any subcommand.
+#[derive(Debug, Clone, Copy)]
+pub struct Global<'a> {
+    /// `--data-dir`, if given.
+    pub data_dir: Option<&'a Path>,
+    /// `-q`: suppress per-file success lines.
+    pub quiet: bool,
+    /// `-v`: report the data directory in use on stderr.
+    pub verbose: bool,
+}
+
+impl Global<'_> {
+    /// The data directory: `--data-dir`, then `ARGUS_DATA_DIR`, then the
+    /// platform data directory. Reported on stderr with `-v`.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Data`] if none can be determined.
+    pub fn data_dir(&self) -> Result<PathBuf, CliError> {
+        let dir = argus_io::data::resolve_dir(self.data_dir)?;
+        if self.verbose {
+            eprintln!("data directory {}", dir.display());
+        }
+        Ok(dir)
+    }
+}
+
+/// Runs `command`; the exit code distinguishes success from a reported
+/// failure (such as a corrupt file) that is not an error.
+///
+/// # Errors
+///
+/// Any [`CliError`] of the command.
+pub fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, CliError> {
+    match command {
+        Command::Data(args) => data::run(args, global),
+    }
+}
+
+/// Standard output, with write failures as [`CliError::Output`].
+pub struct Out(std::io::StdoutLock<'static>);
+
+impl Out {
+    /// The locked standard output.
+    pub fn new() -> Self {
+        Self(std::io::stdout().lock())
+    }
+
+    /// Writes `line` and a newline.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Output`] if standard output cannot be written.
+    pub fn line(&mut self, line: impl std::fmt::Display) -> Result<(), CliError> {
+        writeln!(self.0, "{line}").map_err(CliError::Output)
+    }
+
+    /// Flushes standard output.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Output`] if standard output cannot be written.
+    pub fn flush(&mut self) -> Result<(), CliError> {
+        self.0.flush().map_err(CliError::Output)
+    }
+}

@@ -65,7 +65,7 @@ pub fn verify(dir: &Path, manifest: &Manifest) -> Vec<FileStatus> {
         Err(e) => statuses.push(FileStatus::Corrupt {
             name: SNAPSHOT_DIR.to_owned(),
             expected: "a readable directory".to_owned(),
-            actual: e.to_string(),
+            actual: with_causes(&e),
         }),
     }
     statuses
@@ -81,7 +81,7 @@ fn check(path: &Path, name: String, expected: Result<String, DataError>) -> File
             return FileStatus::Corrupt {
                 name,
                 expected: "a readable sidecar".to_owned(),
-                actual: e.to_string(),
+                actual: with_causes(&e),
             };
         }
     };
@@ -95,9 +95,20 @@ fn check(path: &Path, name: String, expected: Result<String, DataError>) -> File
         Err(e) => FileStatus::Corrupt {
             name,
             expected,
-            actual: e.to_string(),
+            actual: with_causes(&e),
         },
     }
+}
+
+/// `error: cause: cause …`, the error and its whole source chain on one line.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let _ = write!(text, ": {cause}");
+        source = cause.source();
+    }
+    text
 }
 
 /// `snapshots/<file name>` for a file in the snapshot directory.

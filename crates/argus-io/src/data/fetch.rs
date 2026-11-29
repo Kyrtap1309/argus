@@ -106,11 +106,20 @@ pub enum FetchError {
         reason: String,
     },
     /// No response was received.
+    ///
+    /// The [`HttpError`] is part of the message and deliberately not the
+    /// `source`, so a report does not print it twice.
     #[error("{0}; check the network connection and retry")]
-    Transport(#[from] HttpError),
+    Transport(HttpError),
     /// Reading or writing the data directory failed.
     #[error(transparent)]
     Data(#[from] DataError),
+}
+
+impl From<HttpError> for FetchError {
+    fn from(error: HttpError) -> Self {
+        Self::Transport(error)
+    }
 }
 
 /// When each URL last got a response (success or refusal), stored as
