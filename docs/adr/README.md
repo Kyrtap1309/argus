@@ -15,3 +15,7 @@ new records start from `0000-template.md` in this directory.
 | [0008](0008-external-data-manifest.md) | External data fetched against a checksummed manifest | accepted |
 | [0009](0009-scenario-format-toml.md) | Scenario files in versioned TOML with rich diagnostics | accepted |
 | [0010](0010-enforce-crate-dependency-rule.md) | Enforce the crate dependency rule with an xtask | accepted |
+| [0011](0011-catalog-sources-and-snapshots.md) | Catalog sources and dated snapshots | accepted |
+| [0012](0012-integrator.md) | Integrator: differential-equations behind an `Integrator` trait | accepted |
+| [0013](0013-visibility-sampling.md) | Visibility by lockstep windows, coarse sampling and bisection | accepted |
+| [0014](0014-units-and-frames-in-types.md) | Units and reference frames in the type system | accepted |

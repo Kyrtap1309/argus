@@ -49,8 +49,10 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 
 ### 2.2 Object population
 
-- **Catalogued:** the full public CelesTrak GP catalog (~30k objects) from a
-  frozen, checksummed snapshot; optional refresh.
+- **Catalogued:** GP element sets in CCSDS OMM (JSON), from CelesTrak groups
+  by default (no login, partial catalog) or the full Space-Track catalog
+  when credentials are set (ADR 0011). Each fetch is a dated, hashed
+  snapshot; a scenario names its snapshot and a run records the hash.
 - **Synthetic:** ~10k uncatalogued small debris objects drawn from
   configurable distributions. They exist only in the truth and are the targets
   of the discovery pipeline.
@@ -65,13 +67,14 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | SRP | cannonball, Earth shadow | — |
 
 - Initial truth states come from SGP4 at each element set's epoch.
-- Integrator: DOP853 with adaptive step (`ode_solvers`).
+- Integrator: DOP853 with adaptive step (`differential-equations`, ADR 0012).
 - Both models are configurable per scenario; model mismatch is intentional
   and absorbed by filter process noise.
 - SGP4 is also used for cheap pre-screening of visibility before precise
   propagation.
-- **Performance gate:** the first task of M1 is a benchmark of truth
-  propagation at catalog scale. If the §5 target is not met, either SGP4
+- **Performance gate:** M1a ends with `cargo xtask bench-gate`: truth
+  propagation plus visibility for the full Space-Track population (topped up
+  to 40k with phase-shifted copies if smaller), on 8 and 20 threads. If the §5 target is not met, either SGP4
   becomes the truth model for the background population or the budget is
   revised — recorded as an ADR either way.
 
@@ -104,7 +107,7 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | `argus-catalog` | IOD, batch LS, UKF/EKF, association, tasking, object life cycle | core, astro |
 | `argus-engine` | deterministic discrete-event simulation | core, astro, sensors, catalog |
 | `argus-io` | scenario files, CCSDS (TDM, OEM, OPM), Parquet, replay files, reports, data manifest | core |
-| `argus-cli` | command line: run, report, `data fetch` | all except gui |
+| `argus-cli` | command line: run, report, scenario check, propagate, data fetch/verify | all except gui |
 | `argus-gui` | Bevy + bevy_egui player and editor | core, io (player); engine only for native interactive mode |
 
 The dependency rule is checked automatically in CI. The GUI player never
@@ -130,15 +133,38 @@ column.
 
 ### 3.4 External data
 
-`argus data fetch` downloads ephemerides, Earth orientation data and the
-catalog snapshot into a local data directory and verifies them against a
-checksummed manifest committed to the repository. Only a small frozen catalog
-snapshot for tests and the demo is committed. CI caches the data directory.
+`argus data fetch` downloads pinned, checksummed files listed in a committed
+manifest — `de440s.bsp`, `earth_latest_high_prec.bpc`, `pck11.pca` and the
+JPL EOP file — and catalog snapshots (ADR 0011), into the platform data
+directory (overridable with `--data-dir` / `ARGUS_DATA_DIR`). Downloads
+respect provider limits. Only a ~100-object CelesTrak snapshot, attributed,
+is committed for tests and the demo. CI caches the data directory.
+
+### 3.5 Types and errors
+
+- Units are newtypes at API boundaries (`Km`, `KmPerS`, `Deg`, `Rad`,
+  `Seconds`); inner numerics use `f64` and `nalgebra` (ADR 0014).
+- States carry their frame as a type parameter (`State<Teme>`,
+  `State<Gcrf>`, `State<Itrf>`); mixing frames does not compile.
+- Libraries return `thiserror` errors; the CLI reports with `miette`.
+
+### 3.6 Visibility
+
+Populations propagate in lockstep over time windows (~1 h), so memory stays
+flat and only passes are kept. Visibility is sampled on a coarse step per
+regime (LEO 20 s, MEO 120 s, GEO and above 600 s) and pass boundaries are
+refined by bisection to 1 s (ADR 0013). Geometric sensor model: elevation
+mask, maximum range, azimuth/elevation field of regard; optical sensors also
+need observer darkness and a sunlit target. Regimes follow the ESA space
+environment report classification.
 
 ## 4. Outputs and metrics
 
 - Measurements: CCSDS TDM. Orbits: CCSDS OEM/OPM with covariance.
-- Bulk data: Parquet. Replay files for the GUI.
+- A run directory: `run.json` (Argus version, scenario and catalog hashes,
+  seed, timings, hardware), `passes.parquet`, `metrics.json`, `report.md`,
+  `report.html` (inline SVG charts). Parquet is pure Rust (`snap`), so it
+  also builds for WASM. Replay files for the GUI.
 - A run report (HTML and Markdown) with:
   - coverage and revisit time per orbital regime (LEO / MEO / GEO);
   - catalog completeness over time;
@@ -193,7 +219,8 @@ Every milestone ends in a complete, demonstrable release.
 | | Content |
 |---|---|
 | M0 | workspace skeleton, CI (tests, clippy, fmt, deny, dependency rule), mdBook, first ADRs |
-| M1 | propagation benchmark (performance gate), discrete-event engine, catalog ingest, geometric sensors, CLI, coverage and revisit report |
+| M1a | data manifest and fetch, catalog snapshots (CelesTrak, Space-Track), time and frames, SGP4 and numerical propagation, `argus propagate`, performance gate |
+| M1b | discrete-event engine, geometric sensors and public/test networks, `argus run`, `report [--compare]`, `scenario check`, coverage and revisit report |
 | M2 | Bevy 3D player, WASM demo on GitHub Pages |
 | M3 | detection physics, noise and biases, measurements, CCSDS TDM, synthetic population |
 | M4 | IOD, batch LS, UKF/EKF, OEM with covariance, error and NEES metrics |

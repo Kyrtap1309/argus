@@ -14,3 +14,7 @@
   - [0008. External data fetched against a checksummed manifest](adr/0008-external-data-manifest.md)
   - [0009. Scenario files in versioned TOML with rich diagnostics](adr/0009-scenario-format-toml.md)
   - [0010. Enforce the crate dependency rule with an xtask](adr/0010-enforce-crate-dependency-rule.md)
+  - [0011. Catalog sources and dated snapshots](adr/0011-catalog-sources-and-snapshots.md)
+  - [0012. Integrator: differential-equations behind an `Integrator` trait](adr/0012-integrator.md)
+  - [0013. Visibility by lockstep windows, coarse sampling and bisection](adr/0013-visibility-sampling.md)
+  - [0014. Units and reference frames in the type system](adr/0014-units-and-frames-in-types.md)
