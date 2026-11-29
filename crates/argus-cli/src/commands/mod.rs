@@ -1,6 +1,7 @@
 //! The subcommands of `argus` and what they share.
 
 pub mod data;
+pub mod propagate;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ use crate::error::CliError;
 pub enum Command {
     /// Fetch and verify reference data and catalog snapshots.
     Data(data::DataArgs),
+    /// Propagate one catalog object and print its GCRF positions.
+    Propagate(propagate::PropagateArgs),
 }
 
 /// The options given before (or after) any subcommand.
@@ -53,6 +56,7 @@ impl Global<'_> {
 pub fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, CliError> {
     match command {
         Command::Data(args) => data::run(args, global),
+        Command::Propagate(args) => propagate::run(args, global),
     }
 }
 

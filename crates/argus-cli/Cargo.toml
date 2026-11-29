@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+argus-astro = { path = "../argus-astro" }
 argus-core = { path = "../argus-core" }
 argus-io = { path = "../argus-io" }
 clap.workspace = true

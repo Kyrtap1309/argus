@@ -34,6 +34,12 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    // Long messages (paths, one-line reasons) stay on one line so they can
+    // be searched and copied. Installing fails only if a hook already
+    // exists, which cannot happen this early.
+    let _ = miette::set_hook(Box::new(|_| {
+        Box::new(miette::MietteHandlerOpts::new().wrap_lines(false).build())
+    }));
     let cli = Cli::parse();
     let global = Global {
         data_dir: cli.data_dir.as_deref(),
@@ -43,8 +49,13 @@ fn main() -> ExitCode {
     match commands::run(&cli.command, global) {
         Ok(code) => code,
         Err(err) => {
+            let code = if matches!(err, error::CliError::Usage(_)) {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            };
             eprintln!("{:?}", miette::Report::new(err));
-            ExitCode::FAILURE
+            code
         }
     }
 }

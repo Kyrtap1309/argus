@@ -9,6 +9,7 @@ use assert_cmd::Command;
 use assert_cmd::prelude::*;
 use predicates::prelude::*;
 use predicates::str::contains;
+use std::path::{Path, PathBuf};
 
 /// The binary with every environment variable that could make it touch real
 /// data or credentials removed.
@@ -53,8 +54,11 @@ fn unknown_flag_is_usage_error() {
 
 #[test]
 fn no_arguments_is_a_usage_error_listing_commands() {
-    // `propagate` joins this list when that subcommand exists (M1a Task 10).
-    argus().assert().code(2).stderr(contains("data"));
+    argus()
+        .assert()
+        .code(2)
+        .stderr(contains("data"))
+        .stderr(contains("propagate"));
 }
 
 #[test]
@@ -125,4 +129,308 @@ fn write_failure_is_a_one_line_error() {
         .stderr(contains("cannot write to stdout"))
         .stderr(contains("Os {").not())
         .stderr(contains("panicked").not());
+}
+
+/// The bundled sample catalog.
+fn sample_catalog() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/celestrak-sample.json")
+}
+
+/// Whether the platform data directory holds the data `propagate` needs.
+///
+/// Prints `skipping: <reason>` and returns `false` if it does not, unless
+/// `ARGUS_REQUIRE_DATA=1`, in which case it panics.
+fn have_data() -> bool {
+    use argus_io::data::{Manifest, locate, resolve_dir};
+    match resolve_dir(None).and_then(|dir| locate(&dir, &Manifest::bundled())) {
+        Ok(_) => true,
+        Err(e) if std::env::var_os("ARGUS_REQUIRE_DATA").is_some_and(|v| v == "1") => {
+            panic!("ARGUS_REQUIRE_DATA=1 but data is missing: {e}")
+        }
+        Err(e) => {
+            println!("skipping: {e}");
+            false
+        }
+    }
+}
+
+/// The element epoch of `norad` in the sample catalog, as ISO 8601 UTC, and
+/// the same epoch plus `minutes`.
+fn sample_window(norad: u64, minutes: i64) -> (String, String) {
+    let catalog = argus_io::catalog::load(&sample_catalog()).expect("sample catalog loads");
+    let elements = catalog
+        .elements
+        .iter()
+        .find(|e| e.norad_id == norad)
+        .expect("object is in the sample");
+    let from = elements.datetime;
+    let to = from + std::time::Duration::from_secs(u64::try_from(minutes * 60).expect("positive"));
+    let iso = |t: &dyn std::fmt::Display| format!("{t}Z").replacen(' ', "T", 1);
+    (iso(&from), iso(&to))
+}
+
+/// The data rows (all lines after the header) of a `propagate` table.
+fn data_rows(stdout: &[u8]) -> Vec<Vec<String>> {
+    let text = String::from_utf8(stdout.to_vec()).expect("utf-8 output");
+    text.lines()
+        .skip(1)
+        .map(|l| l.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+fn number(cell: &str) -> f64 {
+    cell.parse().expect("numeric cell")
+}
+
+#[test]
+fn propagate_iss_from_sample() {
+    if !have_data() {
+        return;
+    }
+    let (from, to) = sample_window(25_544, 10);
+    let out = argus()
+        .arg("propagate")
+        .args(["--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args(["--from", &from, "--to", &to, "--step", "300"])
+        .output()
+        .expect("argus runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("catalog "), "{stderr}");
+    let header = String::from_utf8_lossy(&out.stdout);
+    let header = header.lines().next().expect("a header");
+    assert_eq!(
+        header.split_whitespace().collect::<Vec<_>>(),
+        ["time_utc", "x_km", "y_km", "z_km"]
+    );
+    let rows = data_rows(&out.stdout);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for row in &rows {
+        assert_eq!(row.len(), 4, "{row:?}");
+        let r = row[1..]
+            .iter()
+            .map(|c| number(c).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!((6600.0..6900.0).contains(&r), "|r| = {r} km in {row:?}");
+    }
+    assert!(rows[0][0].starts_with(&from[..19]), "{rows:?} vs {from}");
+}
+
+#[test]
+fn propagate_with_site_adds_look_columns() {
+    if !have_data() {
+        return;
+    }
+    let (from, to) = sample_window(25_544, 10);
+    let out = argus()
+        .arg("propagate")
+        .args(["--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args(["--from", &from, "--to", &to, "--step", "300"])
+        .args(["--site", "52.23,21.01,0.1"])
+        .output()
+        .expect("argus runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.lines()
+            .next()
+            .expect("a header")
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        [
+            "time_utc", "x_km", "y_km", "z_km", "az_deg", "el_deg", "range_km"
+        ]
+    );
+    let rows = data_rows(&out.stdout);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for row in &rows {
+        assert_eq!(row.len(), 7, "{row:?}");
+        let (az, el, range) = (number(&row[4]), number(&row[5]), number(&row[6]));
+        assert!((0.0..360.0).contains(&az), "{row:?}");
+        assert!((-90.0..=90.0).contains(&el), "{row:?}");
+        // The ISS is at most about an Earth diameter plus its altitude away.
+        assert!((300.0..14_000.0).contains(&range), "{row:?}");
+    }
+}
+
+#[test]
+fn propagate_truth_model_stays_near_sgp4() {
+    if !have_data() {
+        return;
+    }
+    let (from, to) = sample_window(25_544, 10);
+    let run = |model: &str| {
+        let out = argus()
+            .arg("propagate")
+            .args(["--norad", "25544", "--catalog"])
+            .arg(sample_catalog())
+            .args(["--from", &from, "--to", &to, "--step", "300"])
+            .args(["--model", model])
+            .output()
+            .expect("argus runs");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        data_rows(&out.stdout)
+    };
+    let (sgp4, truth) = (run("sgp4"), run("truth"));
+    assert_eq!(truth.len(), 3, "{truth:?}");
+    for (a, b) in sgp4.iter().zip(&truth) {
+        assert_eq!(a[0], b[0]);
+        let d = (1..4)
+            .map(|i| (number(&a[i]) - number(&b[i])).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        // Same start state; 10 minutes of different force models.
+        assert!(d < 5.0, "SGP4 and truth differ by {d} km at {}", a[0]);
+    }
+    assert!(
+        truth[0][1..] == sgp4[0][1..],
+        "both start from the SGP4 state"
+    );
+}
+
+#[test]
+fn propagate_names_missing_data_and_fix() {
+    let dir = empty_dir();
+    let (from, to) = sample_window(25_544, 10);
+    argus()
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("propagate")
+        .args(["--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args(["--from", &from, "--to", &to])
+        .assert()
+        .code(1)
+        .stderr(contains("de440s.bsp"))
+        .stderr(contains("argus data fetch pinned"));
+}
+
+#[test]
+fn propagate_reports_rejected_object() {
+    let dir = empty_dir();
+    let catalog = dir.path().join("bad.json");
+    std::fs::write(
+        &catalog,
+        r#"[{"OBJECT_NAME": "BAD", "OBJECT_ID": "2000-001A", "EPOCH": "2026-11-28T21:05:16.896192",
+            "MEAN_MOTION": 15.49647047, "ECCENTRICITY": 0.99999, "INCLINATION": 51.6313,
+            "RA_OF_ASC_NODE": 205.0615, "ARG_OF_PERICENTER": 75.453, "MEAN_ANOMALY": 284.7282,
+            "EPHEMERIS_TYPE": 0, "CLASSIFICATION_TYPE": "U", "NORAD_CAT_ID": 99999,
+            "ELEMENT_SET_NO": 999, "REV_AT_EPOCH": 59728, "BSTAR": 9.3977e-05,
+            "MEAN_MOTION_DOT": 4.847e-05, "MEAN_MOTION_DDOT": 0}]"#,
+    )
+    .expect("writable temp dir");
+    let out = argus()
+        .arg("-q")
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("propagate")
+        .args(["--norad", "99999", "--catalog"])
+        .arg(&catalog)
+        .args([
+            "--from",
+            "2026-11-28T21:05:16Z",
+            "--to",
+            "2026-11-28T21:15:16Z",
+        ])
+        .output()
+        .expect("argus runs");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 output");
+    assert!(stderr.contains("SGP4 failed for NORAD 99999: "), "{stderr}");
+    assert_eq!(stderr.trim().lines().count(), 1, "{stderr}");
+    assert!(out.stdout.is_empty(), "no table for a rejected object");
+}
+
+#[test]
+fn unknown_norad_is_explained() {
+    let dir = empty_dir();
+    let catalog = sample_catalog();
+    argus()
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("propagate")
+        .args(["--norad", "1", "--catalog"])
+        .arg(&catalog)
+        .args([
+            "--from",
+            "2026-11-28T21:05:16Z",
+            "--to",
+            "2026-11-28T21:15:16Z",
+        ])
+        .assert()
+        .code(1)
+        .stderr(contains(format!("NORAD 1 is not in {}", catalog.display())));
+}
+
+#[test]
+fn propagate_rejects_a_reversed_window() {
+    argus()
+        .arg("propagate")
+        .args(["--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args([
+            "--from",
+            "2026-11-28T22:00:00Z",
+            "--to",
+            "2026-11-28T21:00:00Z",
+        ])
+        .assert()
+        .code(2)
+        .stderr(contains("--to"));
+}
+
+#[test]
+fn propagate_rejects_a_non_positive_step() {
+    argus()
+        .arg("propagate")
+        .args(["--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args([
+            "--from",
+            "2026-11-28T21:00:00Z",
+            "--to",
+            "2026-11-28T22:00:00Z",
+        ])
+        .args(["--step", "0"])
+        .assert()
+        .code(2)
+        .stderr(contains("--step"));
+}
+
+#[test]
+fn propagate_site_parse_error_names_the_format() {
+    argus()
+        .arg("propagate")
+        .args(["--norad", "25544", "--from", "2026-11-28T21:00:00Z"])
+        .args(["--to", "2026-11-28T22:00:00Z", "--site", "52.23,21.01"])
+        .assert()
+        .code(2)
+        .stderr(contains("lat,lon,alt_km"));
+}
+
+#[test]
+fn propagate_without_any_catalog_says_how_to_get_one() {
+    let dir = empty_dir();
+    argus()
+        .current_dir(dir.path())
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("propagate")
+        .args(["--norad", "25544", "--from", "2026-11-28T21:00:00Z"])
+        .args(["--to", "2026-11-28T22:00:00Z"])
+        .assert()
+        .code(1)
+        .stderr(contains("--catalog"))
+        .stderr(contains("argus data fetch catalog"));
 }
