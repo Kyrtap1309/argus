@@ -20,6 +20,11 @@ allow = [
   "Unicode-3.0",
 ]
 
+# ADR 0015
+[[licenses.exceptions]]
+name = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 # The argus crates are unpublished (publish = false) and licensed in Cargo.toml.
 ignore = true

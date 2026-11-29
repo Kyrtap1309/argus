@@ -4,16 +4,26 @@
 //!
 //! - `<name>` for every pinned file of the [`Manifest`] (for example `de440s.bsp`);
 //! - `snapshots/<prefix>-<stamp>.<ext>` for every [`Snapshot`], each with a
-//!   `<file>.sha256` sidecar holding its SHA-256.
+//!   `<file>.sha256` sidecar holding its SHA-256;
+//! - `fetch-log.toml`, the [`FetchLog`] of the last successful download per URL.
 
+mod credentials;
 mod dir;
+mod fetch;
+mod http;
 mod manifest;
 mod snapshot;
 mod verify;
 
 use std::path::PathBuf;
 
+pub use credentials::SpaceTrackCredentials;
 pub use dir::{DataFiles, locate, resolve_dir, resolve_dir_with};
+pub use fetch::{
+    CELESTRAK_URLS, EARTH_ORIENTATION_URL, FetchError, FetchLog, SPACETRACK_LOGIN_URL,
+    SPACETRACK_QUERY_URL, fetch_celestrak, fetch_earth_orientation, fetch_pinned, fetch_spacetrack,
+};
+pub use http::{Http, HttpError, HttpResponse, UreqHttp};
 pub use manifest::{Manifest, PinnedFile};
 pub use snapshot::{Snapshot, SnapshotKind, latest_snapshot, save_snapshot};
 pub use verify::{FileStatus, sha256_file, verify};
@@ -37,6 +47,14 @@ pub enum DataError {
     /// The data manifest is not valid TOML of the expected shape.
     #[error("invalid data manifest: {0}")]
     Manifest(#[from] toml::de::Error),
+    /// The fetch log is not valid TOML of the expected shape.
+    #[error("{}: invalid fetch log ({reason}); delete it to reset the download limits", path.display())]
+    FetchLog {
+        /// The fetch log file.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// A file system operation failed.
     #[error("{}: {source}", path.display())]
     Io {
