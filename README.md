@@ -41,6 +41,23 @@ Positions are GCRF in km. Build the binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 
+## Performance
+
+The truth propagator with coarse-step visibility covers 40,000 objects
+(33,015 from a Space-Track snapshot plus 6,985 synthetic copies), 20 sites
+and 7 days in 1 h windows. Hardware: Intel Core i5-14600K, Linux under
+WSL2, release build
+([ADR 0016](docs/adr/0016-performance-gate.md)):
+
+| threads | objects | rejected | samples | visible | wall (s) |
+|--------:|--------:|---------:|--------:|--------:|---------:|
+| 8 | 40000 | 34 | 1044074664 | 522134639 | 79.2 |
+| 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
+
+To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
+`argus data fetch catalog --source spacetrack`. `cargo xtask bench-gate
+--quick` runs the small CI variant on the bundled sample.
+
 ## Documentation
 
 - [Specification](docs/spec.md): goals, scope, architecture, milestones.

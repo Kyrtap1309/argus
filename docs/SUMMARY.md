@@ -20,3 +20,4 @@
   - [0013. Visibility by lockstep windows, coarse sampling and bisection](adr/0013-visibility-sampling.md)
   - [0014. Units and reference frames in the type system](adr/0014-units-and-frames-in-types.md)
   - [0015. Licence exception for TLS root certificates](adr/0015-tls-root-certificates-licence.md)
+  - [0016. Performance gate: numerical truth for the whole population](adr/0016-performance-gate.md)

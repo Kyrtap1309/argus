@@ -20,3 +20,4 @@ new records start from `0000-template.md` in this directory.
 | [0013](0013-visibility-sampling.md) | Visibility by lockstep windows, coarse sampling and bisection | accepted |
 | [0014](0014-units-and-frames-in-types.md) | Units and reference frames in the type system | accepted |
 | [0015](0015-tls-root-certificates-licence.md) | Licence exception for TLS root certificates | accepted |
+| [0016](0016-performance-gate.md) | Performance gate: numerical truth for the whole population | accepted |

@@ -1,0 +1,76 @@
+# 0016. Performance gate: numerical truth for the whole population
+
+- **Status:** accepted
+- **Date:** 2026-11-29
+
+## Context
+
+The spec (§2.3, §5) sets this target: 30k catalogued plus 10k synthetic
+objects, 20 sensors and 7 simulated days, in under about 10 minutes on 8
+cores. If the truth propagator misses it, SGP4 becomes the truth model for
+the background population, or the budget is revised.
+
+`cargo xtask bench-gate` measures exactly that workload:
+
+- **Population.** It takes the latest Space-Track snapshot and tops it up to
+  40,000 objects. Each synthetic copy has its mean anomaly and RAAN shifted
+  by seeded uniform offsets (seed 42).
+- **Sites.** There are 20 fictitious sites, with longitudes every 18° and
+  latitudes alternating ±35°. Each has a 10° elevation mask and a 6,000 km
+  range.
+- **Run.** It covers 7 days from 2026-12-01T00:00 UTC in 1 h lockstep windows
+  (ADR 0013). It uses the truth force model (zonal J2–J6, Harris–Priester
+  drag, Sun and Moon, SRP) with DOP853.
+- **Visibility.** Visibility is sampled on the coarse steps only: LEO 20 s,
+  MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s is M1b,
+  so the gate does not include it.
+- **Threads.** It runs itself again as a child process with 8 and with 20
+  rayon threads. The wall time covers SGP4 initialisation and every window,
+  not data loading.
+- **Build.** It refuses to run without optimisation, so the command is
+  `cargo run --release -p xtask -- bench-gate`.
+
+Measured run:
+
+- Catalog: `catalog-spacetrack-20261129T2143Z.json`, SHA-256 `50bc2afd…a567`.
+  It has 33,015 objects, topped up with 6,985 synthetic copies.
+- Hardware: Intel Core i5-14600K, 14 cores (6 P + 8 E) and 20 hardware
+  threads. WSL reports 20 logical CPUs and about 11 GB of RAM.
+- System: Linux 6.6 under WSL2, rustc 1.100.1, release build.
+
+| threads | objects | rejected | samples | visible | wall (s) |
+|--------:|--------:|---------:|--------:|--------:|---------:|
+| 8 | 40000 | 34 | 1044074664 | 522134639 | 79.2 |
+| 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
+
+In the table:
+
+- `samples` are (object, sample time) pairs.
+- `visible` are (object, site, sample time) triples with the object in view.
+- `rejected` counts objects that SGP4 or the integrator dropped. They are
+  not replaced.
+
+Both runs give identical counts, so the result does not depend on the
+thread count (ADR 0007).
+
+## Decision
+
+Numerical truth propagation stays the truth model for the whole population.
+On 8 threads the gate takes 79 s, about 13 % of the 600 s budget, so the SGP4
+fallback of §2.3 is not needed.
+
+## Consequences
+
+- The background population uses the same force model as the tracked
+  objects. Model mismatch remains only between the truth and filter models,
+  as §2.3 intends.
+- The margin (about 7.5× on 8 threads) has to cover the rest of the run:
+  bisection of pass boundaries (M1b), measurement generation, the filters
+  and tasking. Visibility here is coarse-step only.
+- Going from 8 to 20 threads gains only 1.2×. The E-cores and
+  hyper-threads add little. More threads will not make up for slower
+  per-object work, so the gate is re-run when the force model or
+  visibility changes.
+- The numbers belong to one machine and one snapshot. A re-run with a newer
+  snapshot changes the counts but should stay within the same order of
+  magnitude.
