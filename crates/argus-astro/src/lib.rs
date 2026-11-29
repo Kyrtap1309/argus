@@ -4,11 +4,15 @@ mod env;
 mod error;
 mod frames;
 pub mod numerical;
+mod population;
 mod sgp4;
 mod site;
+mod visibility;
 
 pub use self::sgp4::Sgp4;
 pub use env::Environment;
 pub use error::AstroError;
 pub use frames::AniseFrame;
+pub use population::{PopObject, Population, WindowStats, step_for_mean_motion, step_window};
 pub use site::{Look, Site};
+pub use visibility::SiteGeometry;

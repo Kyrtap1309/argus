@@ -139,6 +139,40 @@ impl Environment {
             .map_err(|e| AstroError::from_almanac(&e, epoch, self.coverage))
     }
 
+    /// The ITRF93 position of `site` (km) and its local "up" unit vector.
+    ///
+    /// Both come from the same ellipsoid and the same construction as
+    /// [`Environment::look`]: the position from ANISE's geodetic conversion,
+    /// and "up" as the z-axis of ANISE's SEZ frame, the normal at the
+    /// geodetic latitude recomputed from that position.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::Anise`] if ANISE cannot convert the coordinates.
+    pub fn site_itrf_km(&self, site: &Site) -> Result<(Vector3<f64>, Vector3<f64>), AstroError> {
+        // The site is fixed in ITRF93, so the epoch does not matter.
+        let epoch = Epoch::from_tdb_seconds(0.0);
+        let station = Orbit::try_latlongalt(
+            site.latitude.0,
+            site.longitude.0,
+            site.altitude.0,
+            epoch,
+            self.itrf93,
+        )
+        .map_err(|e| AstroError::from_physics(&e))?;
+        let phi = station
+            .latitude_deg()
+            .map_err(|e| AstroError::from_physics(&e))?
+            .to_radians();
+        let lambda = station.longitude_deg().to_radians();
+        let up = Vector3::new(
+            phi.cos() * lambda.cos(),
+            phi.cos() * lambda.sin(),
+            phi.sin(),
+        );
+        Ok((station.radius_km, up))
+    }
+
     /// Azimuth, elevation, range and range rate of `target` seen from `site`
     /// at the target's epoch.
     ///

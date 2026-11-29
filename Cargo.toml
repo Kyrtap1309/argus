@@ -16,6 +16,9 @@ anise = { version = "0.10.6", default-features = false }
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
+criterion = { version = "0.8.2", default-features = false, features = [
+  "cargo_bench_support",
+] }
 # Exact pin: argus-astro/src/numerical/integrator.rs corrects the dense-output
 # defect of 0.7.0; a fixed release would turn that correction into an error.
 differential-equations = "=0.7.0"
@@ -25,6 +28,7 @@ insta = "1.49.0"
 nalgebra = "0.35.0"
 predicates = "3.1.4"
 proptest = "1.12.0"
+rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sgp4 = { version = "2.4.0", features = ["serde"] }
