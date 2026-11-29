@@ -77,6 +77,41 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
 
+  # Tests that need the downloaded data, and the quick performance gate. The
+  # cross-OS `test` job runs without data; those tests skip there.
+  data-tests:
+    runs-on: ubuntu-latest
+    env:
+      ARGUS_DATA_DIR: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARGUS_DATA_DIR }}
+          key: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-${{ steps.week.outputs.week }}
+      - run: cargo build -p argus-cli --locked
+      - run: target/debug/argus data fetch pinned
+      # On a cache hit the snapshot may be under 24 h old, and the fetch is
+      # refused as too soon (exit 1). Only that refusal is tolerated.
+      - run: |
+          if ! target/debug/argus data fetch earth-orientation 2> fetch.err; then
+            cat fetch.err >&2
+            grep -q '^not fetched: ' fetch.err
+          fi
+      - run: target/debug/argus data verify
+      - run: cargo test --workspace --locked
+        env:
+          ARGUS_REQUIRE_DATA: "1"
+      - run: cargo xtask bench-gate --quick --threads 4
+
   msrv:
     runs-on: ubuntu-latest
     steps:

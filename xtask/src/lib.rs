@@ -1,10 +1,12 @@
-//! Repository automation for Argus: the crate dependency rule check (ADR 0010).
+//! Repository automation for Argus: the crate dependency rule check
+//! (ADR 0010) and the performance gate ([`bench_gate`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cargo_metadata::{DependencyKind, Metadata, Package};
 
+pub mod bench_gate;
 mod rules;
 
 pub use rules::{RULES, TOOLING};

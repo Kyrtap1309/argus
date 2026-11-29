@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository automation for Argus (dependency rule check)."
+description = "Repository automation for Argus (dependency rule check, performance gate)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+argus-astro = { path = "../crates/argus-astro" }
+argus-core = { path = "../crates/argus-core" }
+argus-io = { path = "../crates/argus-io" }
 cargo_metadata.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+sgp4.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
