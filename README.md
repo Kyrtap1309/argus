@@ -9,14 +9,42 @@ optical telescopes observe Earth-orbiting objects, produce measurements,
 determine orbits and maintain a catalog — to answer questions such as
 *"what does an extra radar in Australia buy us?"*
 
-**Status: milestone M0, the workspace skeleton.** Nothing simulates yet:
-`argus` prints its help and version, and `cargo xtask check-deps` enforces the
-crate architecture. The 3D player and browser demo arrive in M2 — see the
+**Status: milestone M1a, data and propagation.** `argus` fetches and verifies
+the ephemeris, Earth-orientation and catalog data, and propagates catalog
+objects with SGP4 or a numerical force model to GCRF states and look angles
+from a ground site; the checks against published references are on the
+[validation](docs/validation.md) page. Sensors and the simulation engine
+arrive in M1b, the 3D player and browser demo in M2 — see the
 [milestones](docs/spec.md#9-milestones).
+
+## Example
+
+The ISS from the bundled catalog sample, every 5 min for 10 min from its
+element epoch, with look angles from Warsaw (`--site` is latitude and
+longitude in degrees, height in km):
+
+```sh
+argus data fetch pinned
+argus data fetch earth-orientation
+argus propagate --norad 25544 --catalog assets/catalog/celestrak-sample.json \
+  --from 2026-11-28T21:05:16.896192Z --to 2026-11-28T21:15:16.896192Z --step 300 --site 52.23,21.01,0.1
+```
+
+```text
+time_utc                          x_km          y_km          z_km    az_deg    el_deg    range_km
+2026-11-28T21:05:16.896Z     -6172.787     -2841.351        16.316    24.687   -61.510   11690.652
+2026-11-28T21:10:16.896Z     -5229.674     -3949.672      1782.401     9.336   -54.778   10936.185
+2026-11-28T21:15:16.896Z     -3692.891     -4609.604      3345.549   356.521   -47.449    9964.321
+```
+
+Positions are GCRF in km. Build the binary with
+`cargo install --locked --path crates/argus-cli`, or replace `argus` with
+`cargo run -p argus-cli --`.
 
 ## Documentation
 
 - [Specification](docs/spec.md): goals, scope, architecture, milestones.
+- [Validation](docs/validation.md): checks against published references.
 - [Architecture decision records](docs/adr/README.md).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md).
 

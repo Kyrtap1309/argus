@@ -17,5 +17,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - mdBook documentation, README, contributing guide.
 - GitHub Actions CI with SHA-pinned actions, Dependabot, and actionlint,
   zizmor, typos and taplo checks.
+- Architecture decision records 0011–0015: catalog sources and snapshots,
+  integrator, visibility sampling, units and frames in types, TLS root
+  certificate licence exception.
+- `argus data fetch pinned|earth-orientation|catalog` and `argus data verify`:
+  pinned ephemeris and constants kernels checked against the data manifest,
+  dated Earth-orientation and catalog snapshots (CelesTrak or Space-Track)
+  within each provider's request limits.
+- Time, units and reference frames (TEME, GCRF, ITRF) in the type system;
+  frame transforms and look angles through ANISE.
+- SGP4 propagation in AFSPC compatibility mode.
+- Numerical propagation with DOP853 and a truth force model (zonal J2–J6,
+  Harris–Priester drag, Sun and Moon, solar radiation pressure).
+- Parallel population propagation in lockstep windows with a visibility
+  kernel, deterministic across thread counts.
+- `argus propagate`: GCRF states and optional look angles for one catalog
+  object, with SGP4 or the truth model.
+- `cargo xtask bench-gate` and a CI job that runs the tests against
+  downloaded data.
+- Validation page with the checks against published references.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main
