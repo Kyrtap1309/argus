@@ -75,7 +75,7 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
   propagation.
 - **Performance gate (M1a):** truth propagation plus visibility for the
   Space-Track population topped up to 40k, on 8 and 20 threads. Met with
-  the numerical truth model: 79 s on 8 threads (ADR 0016).
+  the numerical truth model: 42 s on 8 threads (ADR 0016).
 
 ### 2.4 Orbit determination
 

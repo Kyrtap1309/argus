@@ -4,7 +4,7 @@
 use nalgebra::Vector3;
 
 use super::body::Body;
-use super::density::harris_priester;
+use super::density::density;
 use super::third_body::{MU_MOON, MU_SUN, third_body};
 
 /// The Earth's gravitational parameter (km³/s²).
@@ -117,14 +117,16 @@ impl ForceModel {
         if self.zonal != Zonal::None {
             a += zonal(r, &env.pole, self.zonal.degree());
         }
+        // Drag and radiation pressure share the Sun direction.
+        let sun_hat = env.sun_km.normalize();
         if self.drag {
-            a += drag(r, v, env, body.cd_area_mass_m2_kg);
+            a += drag(r, v, env, &sun_hat, body.cd_area_mass_m2_kg);
         }
         if self.third_body {
             a += third_body(r, &env.sun_km, MU_SUN) + third_body(r, &env.moon_km, MU_MOON);
         }
         if self.srp {
-            a += solar_radiation_pressure(r, &env.sun_km, body.cr_area_mass_m2_kg);
+            a += solar_radiation_pressure(r, &env.sun_km, &sun_hat, body.cr_area_mass_m2_kg);
         }
         a
     }
@@ -174,9 +176,10 @@ fn drag(
     r: &Vector3<f64>,
     v: &Vector3<f64>,
     env: &EnvSample,
+    sun_hat: &Vector3<f64>,
     cd_area_mass_m2_kg: f64,
 ) -> Vector3<f64> {
-    let rho_kg_m3 = harris_priester(r, &env.sun_km, &env.pole);
+    let rho_kg_m3 = density(r, sun_hat, &env.pole);
     let v_rel = v - EARTH_ROTATION_RAD_S * env.pole.cross(r);
     // ½ρ(Cd·A/m)|v|v in m/s² is 1e3 times that expression in km units, and
     // the result is converted back by 1e-3: a net factor of 1e3.
@@ -187,10 +190,10 @@ fn drag(
 fn solar_radiation_pressure(
     r: &Vector3<f64>,
     sun_km: &Vector3<f64>,
+    sun_hat: &Vector3<f64>,
     cr_area_mass_m2_kg: f64,
 ) -> Vector3<f64> {
-    let sun_hat = sun_km.normalize();
-    let along = r.dot(&sun_hat);
+    let along = r.dot(sun_hat);
     if along < 0.0 && (r - along * sun_hat).norm() < EARTH_RADIUS_KM {
         return Vector3::zeros();
     }
@@ -243,10 +246,20 @@ mod tests {
     fn srp_is_zero_in_shadow_and_points_away_from_the_sun() {
         let sun = Vector3::new(AU_KM, 0.0, 0.0);
         assert_eq!(
-            solar_radiation_pressure(&Vector3::new(-7000.0, 0.0, 0.0), &sun, 0.013),
+            solar_radiation_pressure(
+                &Vector3::new(-7000.0, 0.0, 0.0),
+                &sun,
+                &sun.normalize(),
+                0.013
+            ),
             Vector3::zeros()
         );
-        let lit = solar_radiation_pressure(&Vector3::new(0.0, 7000.0, 0.0), &sun, 0.013);
+        let lit = solar_radiation_pressure(
+            &Vector3::new(0.0, 7000.0, 0.0),
+            &sun,
+            &sun.normalize(),
+            0.013,
+        );
         assert!(lit.x < 0.0);
         assert!((lit.norm() - 4.56e-9 * 0.013).abs() < 1e-14);
     }

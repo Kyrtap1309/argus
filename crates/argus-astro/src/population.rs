@@ -34,6 +34,9 @@ pub struct PopObject {
     pub body: Body,
     /// The spacing of its visibility samples.
     pub step: Seconds,
+    /// The integrator step to start the next window with (s); `None` until
+    /// the first window.
+    pub next_step_s: Option<f64>,
 }
 
 /// A catalog being propagated, all at one epoch, plus the objects that
@@ -93,6 +96,7 @@ impl Population {
                         state: env.transform(&teme)?,
                         body: Body::from_bstar(e.drag_term),
                         step: step_for_mean_motion(e.mean_motion),
+                        next_step_s: None,
                     })
                 };
                 init().map_err(|err| (norad, err.to_string()))
@@ -269,6 +273,7 @@ impl Population {
                     totals.visible += advanced.visible;
                     kept.push(PopObject {
                         state: advanced.state,
+                        next_step_s: advanced.next_step_s,
                         ..*object
                     });
                 }
@@ -293,6 +298,8 @@ fn at(t0: Epoch, ms: i64) -> Epoch {
 struct Advanced {
     /// Its state at the window end.
     state: State<Gcrf>,
+    /// The integrator step to continue with.
+    next_step_s: Option<f64>,
     /// The sample times evaluated.
     samples: u64,
     /// The (site, sample time) pairs with the object visible.
@@ -333,9 +340,15 @@ impl<I: Integrator> Window<'_, I> {
         if self.t1 > self.t0 {
             t_out.push(self.t1);
         }
-        let states = self
+        let (states, next_step_s) = self
             .prop
-            .propagate(self.table, &object.state, &object.body, &t_out)
+            .propagate_with_step(
+                self.table,
+                &object.state,
+                &object.body,
+                &t_out,
+                object.next_step_s,
+            )
             .map_err(|e| e.to_string())?;
         if let Some(low) = states
             .iter()
@@ -353,6 +366,7 @@ impl<I: Integrator> Window<'_, I> {
         }
         Ok(Advanced {
             state: states.last().copied().unwrap_or(object.state),
+            next_step_s,
             samples: samples as u64,
             visible,
         })

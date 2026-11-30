@@ -1,6 +1,6 @@
 //! The ODE integrator behind the truth propagator (ADR 0012).
 
-use differential_equations::ode::solve_ode;
+use differential_equations::ode::{OrdinaryNumericalMethod, solve_ode};
 use differential_equations::prelude::{
     ControlFlag, ExplicitRungeKutta, Interpolation, ODE, Solout, Solution,
 };
@@ -15,7 +15,12 @@ type Rhs<'a> = dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync + 'a;
 pub trait Integrator: Send + Sync {
     /// Integrates `rhs` forward from `(t0, y0)` and returns the state at
     /// each of `t_out`, which must be strictly increasing and not before
-    /// `t0` (an entry may equal `t0`).
+    /// `t0` (an entry may equal `t0`), and the step size the solver would
+    /// take next.
+    ///
+    /// `h0` is the first step to try; `None` lets the solver estimate it.
+    /// Passing the returned step to the next solve of the same orbit skips
+    /// that estimate and the ramp-up after it.
     ///
     /// # Errors
     ///
@@ -27,7 +32,8 @@ pub trait Integrator: Send + Sync {
         t0: f64,
         y0: Vector6<f64>,
         t_out: &[f64],
-    ) -> Result<Vec<Vector6<f64>>, AstroError>;
+        h0: Option<f64>,
+    ) -> Result<(Vec<Vector6<f64>>, Option<f64>), AstroError>;
 }
 
 /// Dormand-Prince 8(5,3) with adaptive steps and 7th-order dense output.
@@ -93,19 +99,24 @@ impl Integrator for Dop853 {
         t0: f64,
         y0: Vector6<f64>,
         t_out: &[f64],
-    ) -> Result<Vec<Vector6<f64>>, AstroError> {
+        h0: Option<f64>,
+    ) -> Result<(Vec<Vector6<f64>>, Option<f64>), AstroError> {
         let Some(&tf) = t_out.last() else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), h0));
         };
         check_output_times(t0, t_out)?;
         if tf <= t0 {
             // The checks above leave t0 as the only output time.
-            return Ok(vec![y0]);
+            return Ok((vec![y0], h0));
         }
         let mut method = ExplicitRungeKutta::dop853()
             .rtol(self.rtol)
             .atol(self.atol)
             .max_steps(self.max_steps);
+        if let Some(h) = h0.filter(|h| h.is_finite() && *h > 0.0) {
+            // The solver refuses a first step longer than the interval.
+            method = method.h0(h.min(tf - t0));
+        }
         let mut output = DenseOutput::new(t_out);
         let solution =
             solve_ode(&mut method, &Closure(rhs), t0, tf, &y0, &mut output).map_err(|e| {
@@ -125,7 +136,8 @@ impl Integrator for Dop853 {
                 ),
             });
         }
-        Ok(solution.y)
+        let next = method.h();
+        Ok((solution.y, (next.is_finite() && next > 0.0).then_some(next)))
     }
 }
 
@@ -326,11 +338,21 @@ mod tests {
     }
 
     #[test]
+    fn first_step_longer_than_the_interval_is_shortened() {
+        let integrator = Dop853::default();
+        let (out, next) = integrator
+            .solve(&oscillator, 0.0, exact(0.0), &[0.5, 1.0], Some(1e6))
+            .unwrap();
+        assert!(max_error(&out, &[0.5, 1.0]) < 1e-9);
+        assert!(next.is_some_and(|h| h > 0.0));
+    }
+
+    #[test]
     fn dense_output_is_as_accurate_as_the_steps() {
         let t_out: Vec<f64> = (1..=400).map(|k| 0.1 * f64::from(k) + 0.0123).collect();
         let integrator = Dop853::default();
-        let ours = integrator
-            .solve(&oscillator, 0.0, exact(0.0), &t_out)
+        let (ours, _) = integrator
+            .solve(&oscillator, 0.0, exact(0.0), &t_out, None)
             .unwrap();
 
         // The crate's own `t_eval` output, for comparison.
@@ -345,8 +367,9 @@ mod tests {
 
         // The global error at a step point, where no interpolation happens.
         let end = integrator
-            .solve(&oscillator, 0.0, exact(0.0), &t_out[399..])
-            .unwrap();
+            .solve(&oscillator, 0.0, exact(0.0), &t_out[399..], None)
+            .unwrap()
+            .0;
         let step_error = max_error(&end, &t_out[399..]);
 
         let ours_error = max_error(&ours, &t_out);

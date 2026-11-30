@@ -1,12 +1,16 @@
 //! Harris-Priester atmospheric density (Montenbruck & Gill 2000, §3.5.2,
 //! Table 3.8, cosine exponent n = 2).
 
+use std::sync::LazyLock;
+
 use nalgebra::Vector3;
 
 use super::forces::{EARTH_FLATTENING, EARTH_RADIUS_KM};
 
-/// The eastward lag of the diurnal density bulge behind the Sun (30°).
-const LAG_RAD: f64 = std::f64::consts::FRAC_PI_6;
+/// The eastward lag of the diurnal density bulge behind the Sun is 30°;
+/// its sine and cosine.
+const LAG_SIN: f64 = 0.5;
+const LAG_COS: f64 = 0.866_025_403_784_438_6;
 
 /// Table 3.8: altitude (km), minimum and maximum density (kg/m³), for mean
 /// solar activity.
@@ -78,6 +82,15 @@ pub fn harris_priester(
     sun_km: &Vector3<f64>,
     pole: &Vector3<f64>,
 ) -> f64 {
+    density(position_km, &sun_km.normalize(), pole)
+}
+
+/// [`harris_priester`] with the Sun given as a unit vector `sun_hat`.
+pub(crate) fn density(
+    position_km: &Vector3<f64>,
+    sun_hat: &Vector3<f64>,
+    pole: &Vector3<f64>,
+) -> f64 {
     let r = position_km.norm();
     let r_hat = position_km / r;
     let sin_lat = r_hat.dot(pole);
@@ -90,9 +103,8 @@ pub fn harris_priester(
     // The bulge apex: the Sun direction turned eastward about the pole by
     // the lag, which keeps its declination and adds the lag to its right
     // ascension.
-    let s = sun_km.normalize();
-    let (lag_sin, lag_cos) = LAG_RAD.sin_cos();
-    let apex = s * lag_cos + pole.cross(&s) * lag_sin + pole * (pole.dot(&s) * (1.0 - lag_cos));
+    let s = sun_hat;
+    let apex = s * LAG_COS + pole.cross(s) * LAG_SIN + pole * (pole.dot(s) * (1.0 - LAG_COS));
     // cos^n(ψ/2) with n = 2 is (1 + cos ψ) / 2.
     let bulge = f64::midpoint(1.0, r_hat.dot(&apex)).max(0.0);
     rho_min + (rho_max - rho_min) * bulge
@@ -102,16 +114,28 @@ pub fn harris_priester(
 /// interpolated exponentially between rows.
 fn table_densities(height_km: f64) -> (f64, f64) {
     let i = TABLE
-        .iter()
-        .rposition(|row| row.0 <= height_km)
-        .unwrap_or(0)
+        .partition_point(|row| row.0 <= height_km)
+        .saturating_sub(1)
         .min(TABLE.len() - 2);
     let (h0, min0, max0) = TABLE[i];
-    let (h1, min1, max1) = TABLE[i + 1];
+    let h1 = TABLE[i + 1].0;
+    let (ln_min, ln_max) = LOG_RATIOS[i];
     let fraction = (height_km - h0) / (h1 - h0);
-    let interpolate = |lo: f64, hi: f64| lo * (hi / lo).powf(fraction);
-    (interpolate(min0, min1), interpolate(max0, max1))
+    (
+        min0 * (fraction * ln_min).exp(),
+        max0 * (fraction * ln_max).exp(),
+    )
 }
+
+/// For each table row, `ln` of the next row's densities over its own, so
+/// interpolation takes one `exp` instead of a `powf`.
+static LOG_RATIOS: LazyLock<[(f64, f64); TABLE.len() - 1]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let (_, min0, max0) = TABLE[i];
+        let (_, min1, max1) = TABLE[i + 1];
+        ((min1 / min0).ln(), (max1 / max0).ln())
+    })
+});
 
 #[cfg(test)]
 mod tests {

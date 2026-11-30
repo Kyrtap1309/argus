@@ -164,6 +164,24 @@ impl<I: Integrator> NumericalPropagator<I> {
         body: &Body,
         t_out: &[Epoch],
     ) -> Result<Vec<State<Gcrf>>, AstroError> {
+        Ok(self.propagate_with_step(table, s, body, t_out, None)?.0)
+    }
+
+    /// [`propagate`](Self::propagate), starting with step `h0` (seconds)
+    /// and returning the step the integrator would take next, so a run cut
+    /// into windows continues without re-estimating it.
+    ///
+    /// # Errors
+    ///
+    /// As [`propagate`](Self::propagate).
+    pub fn propagate_with_step(
+        &self,
+        table: &EnvTable,
+        s: &State<Gcrf>,
+        body: &Body,
+        t_out: &[Epoch],
+        h0: Option<f64>,
+    ) -> Result<(Vec<State<Gcrf>>, Option<f64>), AstroError> {
         table.check(s.epoch)?;
         for t in t_out {
             table.check(*t)?;
@@ -179,11 +197,14 @@ impl<I: Integrator> NumericalPropagator<I> {
             let a = model.acceleration(&env, body, &r, &v);
             Vector6::new(v.x, v.y, v.z, a.x, a.y, a.z)
         };
-        let states = self.integrator.solve(&rhs, 0.0, s.to_vector6(), &times)?;
-        Ok(t_out
+        let (states, next) = self
+            .integrator
+            .solve(&rhs, 0.0, s.to_vector6(), &times, h0)?;
+        let states = t_out
             .iter()
             .zip(states)
             .map(|(t, y)| State::from_vector6(*t, y))
-            .collect())
+            .collect();
+        Ok((states, next))
     }
 }

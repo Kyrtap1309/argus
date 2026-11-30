@@ -269,6 +269,7 @@ fn population_rejects_bad_steps_and_mixed_epochs() {
         ),
         body: Body::from_bstar(0.0),
         step: Seconds(step),
+        next_step_s: None,
     };
     assert!(Population::new(t0, vec![object(20.0, t0)]).is_ok());
     for bad in [

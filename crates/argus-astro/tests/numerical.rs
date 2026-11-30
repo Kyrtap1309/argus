@@ -261,11 +261,13 @@ fn dop853_rejects_unordered_output_times() {
     let rhs = |_t: f64, y: &Vector6<f64>| -> Vector6<f64> { -y };
     let y0 = Vector6::repeat(1.0);
     let err = Dop853::default()
-        .solve(&rhs, 0.0, y0, &[2.0, 1.0])
+        .solve(&rhs, 0.0, y0, &[2.0, 1.0], None)
         .unwrap_err();
     assert!(err.to_string().contains("output times"), "{err}");
 
-    let out = Dop853::default().solve(&rhs, 0.0, y0, &[0.0, 1.0]).unwrap();
+    let (out, _) = Dop853::default()
+        .solve(&rhs, 0.0, y0, &[0.0, 1.0], None)
+        .unwrap();
     assert_eq!(out[0], y0);
     assert!((out[1][0] - (-1.0_f64).exp()).abs() < 1e-9);
 }

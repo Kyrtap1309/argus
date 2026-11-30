@@ -58,8 +58,8 @@ WSL2, release build
 
 | threads | objects | rejected | samples | visible | wall (s) |
 |--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 34 | 1044074664 | 522134639 | 79.2 |
-| 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
+| 8 | 40000 | 35 | 1044023184 | 522134969 | 41.6 |
+| 20 | 40000 | 35 | 1044023184 | 522134969 | 28.5 |
 
 To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
 `argus data fetch catalog --source spacetrack`. The `cargo xtask` alias

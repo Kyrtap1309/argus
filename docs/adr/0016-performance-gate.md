@@ -47,15 +47,15 @@ Measured run:
 
 | threads | objects | rejected | samples | visible | wall (s) |
 |--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 34 | 1044074664 | 522134639 | 79.2 |
-| 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
+| 8 | 40000 | 35 | 1044023184 | 522134969 | 41.6 |
+| 20 | 40000 | 35 | 1044023184 | 522134969 | 28.5 |
 
 In the table:
 
 - `samples` are (object, sample time) pairs.
 - `visible` are (object, site, sample time) triples with the object in view.
-- `rejected` counts objects that SGP4 or the integrator dropped. They are
-  not replaced.
+- `rejected` counts objects that SGP4 or the integrator dropped, or that
+  re-entered. They are not replaced.
 
 Both runs give identical counts, so the result does not depend on the
 thread count (ADR 0007).
@@ -63,7 +63,7 @@ thread count (ADR 0007).
 ## Decision
 
 Numerical truth propagation stays the truth model for the whole population.
-On 8 threads the gate takes 79 s, about 13 % of the 600 s budget, so the SGP4
+On 8 threads the gate takes 42 s, about 7 % of the 600 s budget, so the SGP4
 fallback of §2.3 is not needed.
 
 ## Consequences
@@ -71,10 +71,10 @@ fallback of §2.3 is not needed.
 - The background population uses the same force model as the tracked
   objects. Model mismatch remains only between the truth and filter models,
   as §2.3 intends.
-- The margin (about 7.6× on 8 threads) has to cover the rest of the run:
+- The margin (about 14× on 8 threads) has to cover the rest of the run:
   bisection of pass boundaries (M1b), measurement generation, the filters
   and tasking. Visibility here is coarse-step only.
-- Going from 8 to 20 threads gains only 1.2×. The E-cores and
+- Going from 8 to 20 threads gains only 1.5×. The E-cores and
   hyper-threads add little. More threads will not make up for slower
   per-object work, so we recommend re-running the full gate when the force
   model or visibility changes. Nothing enforces this: CI runs only
@@ -91,3 +91,10 @@ element set's epoch. Following the spec adds numerical integration over each
 element set's age before the run starts: up to 30 days for the Space-Track
 query, which only asks for epochs in the last 30 days. That cost is not in
 the measured times. The M1b plan decides which to follow.
+
+## Amendments
+
+- 2026-11-30: re-run after the force model dropped `powf` and windows
+  started from the previous window's step size; drag is now zero above
+  1000 km and objects below 100 km are rejected. 79.2 s → 41.6 s on 8
+  threads, 64.6 s → 28.5 s on 20.
