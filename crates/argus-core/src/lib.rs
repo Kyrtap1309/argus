@@ -7,6 +7,7 @@ pub mod frame;
 pub mod id;
 pub mod orbit_class;
 pub mod position;
+pub mod sensor;
 pub mod state;
 pub mod units;
 

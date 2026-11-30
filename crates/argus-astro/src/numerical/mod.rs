@@ -17,7 +17,7 @@ pub use body::Body;
 pub use density::harris_priester;
 pub(crate) use forces::EARTH_RADIUS_KM;
 use forces::EnvSample;
-pub use forces::{ForceModel, Zonal};
+pub use forces::{ForceModel, Zonal, in_earth_shadow};
 pub use integrator::{Dop853, Integrator};
 
 use crate::{AstroError, Environment};

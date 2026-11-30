@@ -16,6 +16,7 @@ pub use self::sgp4::Sgp4;
 pub use env::Environment;
 pub use error::AstroError;
 pub use frames::AniseFrame;
+pub use numerical::in_earth_shadow;
 pub use population::{PopObject, Population, WindowStats, step_for_mean_motion};
 pub use site::{Look, Site};
 pub use visibility::SiteGeometry;

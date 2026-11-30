@@ -202,6 +202,14 @@ version = "0.1.0"
 [[package]]
 name = "argus-sensors"
 version = "0.1.0"
+dependencies = [
+ "argus-astro",
+ "argus-core",
+ "argus-io",
+ "nalgebra",
+ "proptest",
+ "thiserror",
+]
 
 [[package]]
 name = "assert_cmd"
