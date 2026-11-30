@@ -43,6 +43,16 @@ impl SnapshotKind {
         }
     }
 
+    /// A short name for messages.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EarthOrientation => "Earth-orientation",
+            Self::CatalogCelestrak => "CelesTrak catalog",
+            Self::CatalogSpaceTrack => "Space-Track catalog",
+        }
+    }
+
     /// The file extension, without the dot.
     #[must_use]
     pub const fn extension(self) -> &'static str {

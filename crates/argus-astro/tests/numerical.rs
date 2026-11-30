@@ -8,7 +8,7 @@ use std::path::Path;
 
 use argus_astro::Sgp4;
 use argus_astro::numerical::{
-    Body, Dop853, EnvTable, ForceModel, Integrator, NumericalPropagator, harris_priester,
+    Body, Dop853, EnvTable, ForceModel, Integrator, NumericalPropagator, Zonal, harris_priester,
 };
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::state::State;
@@ -170,7 +170,7 @@ fn j2_node_regression_matches_analytic() {
 #[test]
 fn conservative_model_conserves_energy() {
     let model = ForceModel {
-        zonal_degree: 6,
+        zonal: Zonal::J6,
         drag: false,
         third_body: false,
         srp: false,
@@ -271,35 +271,19 @@ fn dop853_rejects_unordered_output_times() {
 }
 
 #[test]
-fn dop853_validate_rejects_bad_settings() {
-    assert!(Dop853::default().validate().is_ok());
-    let bad = [
-        Dop853 {
-            rtol: 0.0,
-            ..Dop853::default()
-        },
-        Dop853 {
-            rtol: f64::NAN,
-            ..Dop853::default()
-        },
-        Dop853 {
-            atol: -1e-9,
-            ..Dop853::default()
-        },
-        Dop853 {
-            atol: f64::INFINITY,
-            ..Dop853::default()
-        },
-        Dop853 {
-            max_steps: 0,
-            ..Dop853::default()
-        },
-    ];
-    for integrator in bad {
-        let err = integrator.validate().unwrap_err();
+fn dop853_rejects_bad_settings() {
+    assert!(Dop853::new(1e-10, 1e-9, 1000).is_ok());
+    for (rtol, atol, max_steps) in [
+        (0.0, 1e-9, 1000),
+        (f64::NAN, 1e-9, 1000),
+        (1e-10, -1e-9, 1000),
+        (1e-10, f64::INFINITY, 1000),
+        (1e-10, 1e-9, 0),
+    ] {
+        let err = Dop853::new(rtol, atol, max_steps).unwrap_err();
         assert!(
-            matches!(err, argus_astro::AstroError::Integration { .. }),
-            "{integrator:?}: {err:?}"
+            matches!(err, argus_astro::AstroError::InvalidInput { .. }),
+            "{rtol} {atol} {max_steps}: {err:?}"
         );
     }
 }

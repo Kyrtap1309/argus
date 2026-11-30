@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use argus_astro::numerical::NumericalPropagator;
-use argus_astro::{Environment, Population, Site, SiteGeometry, step_window};
+use argus_astro::{Environment, Population, Site, SiteGeometry};
 use argus_core::Epoch;
 use argus_core::units::{Deg, Km};
 use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
@@ -415,12 +415,7 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let sites = SITES[..config.sites]
         .iter()
         .map(|&(lat, lon)| {
-            let site = Site {
-                name: format!("gate {lat:+} {lon:+}"),
-                latitude: Deg(lat),
-                longitude: Deg(lon),
-                altitude: Km(0.0),
-            };
+            let site = Site::new(format!("gate {lat:+} {lon:+}"), Deg(lat), Deg(lon), Km(0.0))?;
             SiteGeometry::new(&env, &site, Deg(MIN_ELEVATION_DEG), Km(MAX_RANGE_KM))
         })
         .collect::<Result<Vec<_>, _>>()
@@ -439,7 +434,8 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         for k in 0..windows {
             let t0 = t_start + WINDOW_S * f64::from(k);
             let t1 = t0 + WINDOW_S;
-            let stats = step_window(&env, &truth, &mut pop, t0, t1, &sites)
+            let stats = pop
+                .advance(&env, &truth, t1, &sites)
                 .map_err(|e| format!("window {t0} to {t1}: {e}"))?;
             samples += stats.samples;
             visible += stats.visible;
@@ -462,8 +458,8 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         "runs": [{
             "threads": threads,
             "wall_s": (wall_s * 1000.0).round() / 1000.0,
-            "rejected": pop.rejected.len(),
-            "survivors": pop.objects.len(),
+            "rejected": pop.rejected().len(),
+            "survivors": pop.objects().len(),
             "samples": samples,
             "visible": visible,
         }],

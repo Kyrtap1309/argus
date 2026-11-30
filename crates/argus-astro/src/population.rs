@@ -4,12 +4,12 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use argus_core::frame::{Gcrf, Teme};
+use argus_core::frame::{Gcrf, Itrf, Teme};
 use argus_core::id::NoradId;
+use argus_core::position::Rotation;
 use argus_core::state::State;
 use argus_core::units::Seconds;
 use argus_core::{Duration, Epoch};
-use nalgebra::Matrix3;
 use rayon::prelude::*;
 
 use crate::numerical::{Body, EARTH_RADIUS_KM, EnvTable, Integrator, NumericalPropagator};
@@ -36,14 +36,13 @@ pub struct PopObject {
     pub step: Seconds,
 }
 
-/// A catalog being propagated, plus the objects that dropped out and why.
-#[derive(Debug, Clone, Default)]
+/// A catalog being propagated, all at one epoch, plus the objects that
+/// dropped out and why.
+#[derive(Debug, Clone)]
 pub struct Population {
-    /// The objects still propagating, in input order.
-    pub objects: Vec<PopObject>,
-    /// The objects that SGP4, the frame transform or the integrator rejected,
-    /// or that re-entered, with the reason, in the order they dropped out.
-    pub rejected: Vec<(NoradId, String)>,
+    epoch: Epoch,
+    objects: Vec<PopObject>,
+    rejected: Vec<(NoradId, String)>,
 }
 
 /// What one window counted.
@@ -78,6 +77,11 @@ impl Population {
     /// `rejected` instead of failing the whole population.
     #[must_use]
     pub fn from_elements(env: &Environment, elements: &[sgp4::Elements], start: Epoch) -> Self {
+        let mut pop = Self {
+            epoch: start,
+            objects: Vec::new(),
+            rejected: Vec::new(),
+        };
         let results: Vec<Result<PopObject, (NoradId, String)>> = elements
             .par_iter()
             .map(|e| {
@@ -94,7 +98,6 @@ impl Population {
                 init().map_err(|err| (norad, err.to_string()))
             })
             .collect();
-        let mut pop = Self::default();
         for result in results {
             match result {
                 Ok(object) => pop.objects.push(object),
@@ -102,6 +105,57 @@ impl Population {
             }
         }
         pop
+    }
+
+    /// A population of `objects`, all at `epoch`.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::InvalidInput`] if an object is not at `epoch` or its
+    /// step is not between 1 ms and 1 day.
+    pub fn new(epoch: Epoch, objects: Vec<PopObject>) -> Result<Self, AstroError> {
+        for object in &objects {
+            if object.state.epoch != epoch {
+                return Err(AstroError::InvalidInput {
+                    message: format!(
+                        "NORAD {} is at {}, not at the population epoch {epoch}",
+                        object.norad.0, object.state.epoch
+                    ),
+                });
+            }
+            if step_ms(object.step).is_none() {
+                return Err(AstroError::InvalidInput {
+                    message: format!(
+                        "NORAD {}: visibility step {} s is not between 1 ms and 1 day",
+                        object.norad.0, object.step.0
+                    ),
+                });
+            }
+        }
+        Ok(Self {
+            epoch,
+            objects,
+            rejected: Vec::new(),
+        })
+    }
+
+    /// The epoch every object is at.
+    #[must_use]
+    pub const fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+
+    /// The objects still propagating, in input order.
+    #[must_use]
+    pub fn objects(&self) -> &[PopObject] {
+        &self.objects
+    }
+
+    /// The objects that SGP4, the frame transform or the integrator rejected,
+    /// or that re-entered, with the reason, in the order they dropped out.
+    #[must_use]
+    pub fn rejected(&self) -> &[(NoradId, String)] {
+        &self.rejected
     }
 }
 
@@ -121,114 +175,110 @@ fn sample_offsets(step_ms: i64, window_ms: i64) -> impl Iterator<Item = i64> {
         .take_while(move |&ms| ms < window_ms)
 }
 
-/// The step of `object` in whole milliseconds, if it is a positive,
-/// finite number of them (at most one day).
-fn step_ms(object: &PopObject) -> Option<i64> {
-    let ms = (object.step.0 * 1000.0).round();
+/// `step` in whole milliseconds, if it is a positive, finite number of them
+/// (at most one day).
+fn step_ms(step: Seconds) -> Option<i64> {
+    let ms = (step.0 * 1000.0).round();
     // The range check bounds `ms`, and NaN fails it.
     #[allow(clippy::cast_possible_truncation)]
     (1.0..=86_400_000.0).contains(&ms).then_some(ms as i64)
 }
 
-/// Advances every object of `pop` from `t0` to `t1` and counts the
-/// (object, site, sample) triples where a site sees the object.
-///
-/// Each object is sampled on its own grid `t0, t0 + step, …` over the
-/// half-open window `[t0, t1)`: the sample at `t1` belongs to the next
-/// window, so consecutive windows chain without counting a boundary twice.
-/// The grid restarts at each window's `t0`, so windows should be a whole
-/// number of steps long (1 h is, for every default step).
-///
-/// The environment is sampled once for the window, one GCRF→ITRF rotation
-/// is computed per distinct sample time, and the objects propagate in
-/// parallel on the current rayon pool. Results are gathered in object order
-/// before `pop` changes, so the outcome does not depend on the thread
-/// count. Objects whose integration fails, or whose step is not between
-/// 1 ms and 1 day (after rounding to whole ms), move to `pop.rejected`.
-///
-/// # Errors
-///
-/// [`AstroError::Integration`] if `t1` is before `t0`, an object's state
-/// is not at `t0`, or the force model or the integrator's settings are
-/// invalid;
-/// [`AstroError::OutsideCoverage`] or [`AstroError::Anise`] if the data do
-/// not cover the window. `pop` is unchanged on error.
-pub fn step_window<I: Integrator>(
-    env: &Environment,
-    propagator: &NumericalPropagator<I>,
-    pop: &mut Population,
-    t0: Epoch,
-    t1: Epoch,
-    sites: &[SiteGeometry],
-) -> Result<WindowStats, AstroError> {
-    if t1 < t0 {
-        return Err(AstroError::Integration {
-            message: format!("window end {t1} is before its start {t0}"),
-        });
-    }
-    if let Some(object) = pop.objects.iter().find(|o| o.state.epoch != t0) {
-        return Err(AstroError::Integration {
-            message: format!(
-                "NORAD {} is at {}, not at the window start {t0}",
-                object.norad.0, object.state.epoch
-            ),
-        });
-    }
-    propagator.model.validate()?;
-    propagator.integrator.validate()?;
-    let window_ms = millis(t1 - t0);
-    let table = EnvTable::sample(env, t0, t1)?;
-    // Normally three distinct steps (20, 120 and 600 s).
-    let steps: BTreeSet<i64> = pop.objects.iter().filter_map(step_ms).collect();
-    let mut dcms: BTreeMap<i64, Matrix3<f64>> = BTreeMap::new();
-    for &step in &steps {
-        for ms in sample_offsets(step, window_ms) {
-            if let Entry::Vacant(slot) = dcms.entry(ms) {
-                slot.insert(env.gcrf_to_itrf_dcm(at(t0, ms))?);
+impl Population {
+    /// Advances every object from [`epoch`](Self::epoch) `t0` to `t1` and
+    /// counts the (object, site, sample) triples where a site sees the
+    /// object.
+    ///
+    /// Each object is sampled on its own grid `t0, t0 + step, …` over the
+    /// half-open window `[t0, t1)`: the sample at `t1` belongs to the next
+    /// window, so consecutive windows chain without counting a boundary
+    /// twice. The grid restarts at each window's `t0`, so windows should be
+    /// a whole number of steps long (1 h is, for every default step).
+    ///
+    /// The environment is sampled once for the window and one GCRF→ITRF
+    /// rotation is computed per distinct sample time. Objects propagate in
+    /// parallel on the current rayon pool, and results are merged in object
+    /// order, so they do not depend on the thread count. Objects whose
+    /// integration fails, or that re-enter, move to
+    /// [`rejected`](Self::rejected).
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::InvalidInput`] if `t1` is before the epoch;
+    /// [`AstroError::OutsideCoverage`] or [`AstroError::Anise`] if the data do
+    /// not cover the window. The population is unchanged on error.
+    pub fn advance<I: Integrator>(
+        &mut self,
+        env: &Environment,
+        propagator: &NumericalPropagator<I>,
+        t1: Epoch,
+        sites: &[SiteGeometry],
+    ) -> Result<WindowStats, AstroError> {
+        let t0 = self.epoch;
+        if t1 < t0 {
+            return Err(AstroError::InvalidInput {
+                message: format!("window end {t1} is before the population epoch {t0}"),
+            });
+        }
+        let window_ms = millis(t1 - t0);
+        let table = EnvTable::sample(env, t0, t1)?;
+        // Normally three distinct steps (20, 120 and 600 s).
+        let steps: BTreeSet<i64> = self
+            .objects
+            .iter()
+            .filter_map(|o| step_ms(o.step))
+            .collect();
+        let mut dcms: BTreeMap<i64, Rotation<Gcrf, Itrf>> = BTreeMap::new();
+        for &step in &steps {
+            for ms in sample_offsets(step, window_ms) {
+                if let Entry::Vacant(slot) = dcms.entry(ms) {
+                    slot.insert(env.gcrf_to_itrf(at(t0, ms))?);
+                }
             }
         }
-    }
-    // Each step's rotations in sample order, so objects index them by
-    // sample number instead of looking up every sample time.
-    let grids: BTreeMap<i64, Vec<Matrix3<f64>>> = steps
-        .iter()
-        .map(|&step| {
-            let grid = sample_offsets(step, window_ms)
-                .filter_map(|ms| dcms.get(&ms).copied())
-                .collect();
-            (step, grid)
-        })
-        .collect();
+        // Each step's rotations in sample order, so objects index them by
+        // sample number instead of looking up every sample time.
+        let grids: BTreeMap<i64, Vec<Rotation<Gcrf, Itrf>>> = steps
+            .iter()
+            .map(|&step| {
+                let grid = sample_offsets(step, window_ms)
+                    .filter_map(|ms| dcms.get(&ms).copied())
+                    .collect();
+                (step, grid)
+            })
+            .collect();
 
-    let window = Window {
-        prop: propagator,
-        table: &table,
-        grids: &grids,
-        t0,
-        t1,
-        length_ms: window_ms,
-        sites,
-    };
-    let results: Vec<Result<Advanced, String>> =
-        pop.objects.par_iter().map(|o| window.advance(o)).collect();
+        let window = Window {
+            prop: propagator,
+            table: &table,
+            grids: &grids,
+            t0,
+            t1,
+            length_ms: window_ms,
+            sites,
+        };
+        let results: Vec<Result<Advanced, String>> =
+            self.objects.par_iter().map(|o| window.advance(o)).collect();
 
-    let mut totals = WindowStats::default();
-    let mut kept = Vec::with_capacity(pop.objects.len());
-    for (object, result) in pop.objects.iter().zip(results) {
-        match result {
-            Ok(advanced) => {
-                totals.samples += advanced.samples;
-                totals.visible += advanced.visible;
-                kept.push(PopObject {
-                    state: advanced.state,
-                    ..*object
-                });
+        let mut totals = WindowStats::default();
+        let mut kept = Vec::with_capacity(self.objects.len());
+        for (object, result) in self.objects.iter().zip(results) {
+            match result {
+                Ok(advanced) => {
+                    totals.samples += advanced.samples;
+                    totals.visible += advanced.visible;
+                    kept.push(PopObject {
+                        state: advanced.state,
+                        ..*object
+                    });
+                }
+                Err(reason) => self.rejected.push((object.norad, reason)),
             }
-            Err(reason) => pop.rejected.push((object.norad, reason)),
         }
+        self.objects = kept;
+        self.epoch = t1;
+        Ok(totals)
     }
-    pop.objects = kept;
-    Ok(totals)
 }
 
 /// `t0` plus `ms` milliseconds.
@@ -254,7 +304,7 @@ struct Window<'a, I: Integrator> {
     prop: &'a NumericalPropagator<I>,
     table: &'a EnvTable,
     /// For each step (ms), the GCRF→ITRF rotation at each of its samples.
-    grids: &'a BTreeMap<i64, Vec<Matrix3<f64>>>,
+    grids: &'a BTreeMap<i64, Vec<Rotation<Gcrf, Itrf>>>,
     t0: Epoch,
     t1: Epoch,
     /// The window length in milliseconds.
@@ -266,7 +316,7 @@ impl<I: Integrator> Window<'_, I> {
     /// Propagates one object through the window and counts its visible
     /// (site, sample) pairs, or says why the object failed.
     fn advance(&self, object: &PopObject) -> Result<Advanced, String> {
-        let step = step_ms(object).ok_or_else(|| {
+        let step = step_ms(object.step).ok_or_else(|| {
             format!(
                 "visibility step {} s is not between 1 ms and 1 day",
                 object.step.0
@@ -298,7 +348,7 @@ impl<I: Integrator> Window<'_, I> {
         }
         let mut visible = 0_u64;
         for (dcm, state) in dcms.iter().zip(&states) {
-            let r_itrf = dcm * state.position_km;
+            let r_itrf = dcm * state.position();
             visible += self.sites.iter().filter(|site| site.sees(&r_itrf)).count() as u64;
         }
         Ok(Advanced {

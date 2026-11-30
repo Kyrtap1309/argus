@@ -59,26 +59,22 @@ fn env_wins_over_platform() {
 }
 
 #[test]
-fn locate_names_missing_file_and_fix() {
+fn locate_names_the_missing_file() {
     let manifest = Manifest::bundled();
     let tmp = tempfile::tempdir().unwrap();
 
     match locate(tmp.path(), &manifest) {
-        Err(DataError::Missing { name, fix }) => {
-            assert_eq!(name, "de440s.bsp");
-            assert_eq!(fix, "argus data fetch pinned");
-        }
-        other => panic!("expected Missing, got {other:?}"),
+        Err(DataError::MissingPinned { name, .. }) => assert_eq!(name, "de440s.bsp"),
+        other => panic!("expected a missing file, got {other:?}"),
     }
 
     fs::write(tmp.path().join("de440s.bsp"), b"spk").unwrap();
     fs::write(tmp.path().join("pck11.pca"), b"pca").unwrap();
     match locate(tmp.path(), &manifest) {
-        Err(DataError::Missing { name, fix }) => {
-            assert_eq!(name, "earth-orientation");
-            assert_eq!(fix, "argus data fetch earth-orientation");
+        Err(DataError::MissingSnapshot { kind, .. }) => {
+            assert_eq!(kind, SnapshotKind::EarthOrientation);
         }
-        other => panic!("expected Missing, got {other:?}"),
+        other => panic!("expected a missing file, got {other:?}"),
     }
 
     let snap = save_snapshot(

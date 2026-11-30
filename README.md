@@ -40,8 +40,9 @@ time_utc                          x_km          y_km          z_km    az_deg    
 Positions are GCRF in km. Run it from the repository root, since the
 catalog path is relative. Data goes to the platform data directory
 (`~/.local/share/argus` on Linux) unless `--data-dir` or `ARGUS_DATA_DIR`
-says otherwise. The two fetches are rate-limited, so a second run within
-24 h reports that Earth orientation was not fetched. Build the binary with
+says otherwise. Fetches respect the providers' limits; a second run
+within 24 h reports the Earth-orientation snapshot as up to date. Build the
+binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 

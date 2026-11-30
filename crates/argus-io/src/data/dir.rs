@@ -13,11 +13,6 @@ const DE440S: &str = "de440s.bsp";
 /// The planetary constants kernel.
 const PCK: &str = "pck11.pca";
 
-/// The fix for a missing pinned file.
-const FETCH_PINNED: &str = "argus data fetch pinned";
-/// The fix for a missing Earth-orientation snapshot.
-const FETCH_EARTH_ORIENTATION: &str = "argus data fetch earth-orientation";
-
 /// The data files a propagation run loads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataFiles {
@@ -64,16 +59,16 @@ pub fn resolve_dir_with(cli: Option<&Path>, env: Option<OsString>) -> Result<Pat
 ///
 /// # Errors
 ///
-/// [`DataError::Missing`] naming the first absent file and the
-/// `argus data fetch …` command that provides it, or [`DataError::Io`] if the
-/// snapshot directory cannot be read.
+/// [`DataError::MissingPinned`] or [`DataError::MissingSnapshot`] for the
+/// first absent file, or [`DataError::Io`] if the snapshot directory cannot
+/// be read.
 pub fn locate(dir: &Path, manifest: &Manifest) -> Result<DataFiles, DataError> {
     let de440s = pinned(dir, manifest, DE440S)?;
     let pck = pinned(dir, manifest, PCK)?;
     let earth_orientation = latest_snapshot(dir, SnapshotKind::EarthOrientation)?
-        .ok_or_else(|| DataError::Missing {
-            name: SnapshotKind::EarthOrientation.prefix().to_owned(),
-            fix: FETCH_EARTH_ORIENTATION.to_owned(),
+        .ok_or_else(|| DataError::MissingSnapshot {
+            dir: dir.to_path_buf(),
+            kind: SnapshotKind::EarthOrientation,
         })?
         .path;
     Ok(DataFiles {
@@ -89,9 +84,9 @@ fn pinned(dir: &Path, manifest: &Manifest, name: &str) -> Result<PathBuf, DataEr
     if manifest.file(name).is_some() && path.is_file() {
         Ok(path)
     } else {
-        Err(DataError::Missing {
+        Err(DataError::MissingPinned {
+            dir: dir.to_path_buf(),
             name: name.to_owned(),
-            fix: FETCH_PINNED.to_owned(),
         })
     }
 }

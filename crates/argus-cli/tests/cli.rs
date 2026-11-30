@@ -455,3 +455,46 @@ fn propagate_without_any_catalog_says_how_to_get_one() {
         .stderr(contains("--catalog"))
         .stderr(contains("argus data fetch catalog"));
 }
+
+/// A data directory whose fetch log says Earth orientation was requested a
+/// minute ago, so `fetch earth-orientation` makes no request.
+fn earth_orientation_just_fetched(with_snapshot: bool) -> tempfile::TempDir {
+    use argus_io::data::{EARTH_ORIENTATION_URL, FetchLog, SnapshotKind, save_snapshot};
+    let dir = empty_dir();
+    let now = argus_core::Epoch::now().expect("system clock");
+    let mut log = FetchLog::default();
+    log.record(
+        EARTH_ORIENTATION_URL,
+        now - argus_core::Duration::from_seconds(60.0),
+    );
+    log.save(dir.path()).expect("writable temp dir");
+    if with_snapshot {
+        save_snapshot(dir.path(), SnapshotKind::EarthOrientation, b"DAF/PCK ", now)
+            .expect("writable temp dir");
+    }
+    dir
+}
+
+#[test]
+fn too_soon_with_a_snapshot_is_up_to_date() {
+    let dir = earth_orientation_just_fetched(true);
+    argus()
+        .arg("--data-dir")
+        .arg(dir.path())
+        .args(["data", "fetch", "earth-orientation"])
+        .assert()
+        .success()
+        .stdout(contains("up to date ").and(contains("earth-orientation-")));
+}
+
+#[test]
+fn too_soon_without_a_snapshot_says_when_to_retry() {
+    let dir = earth_orientation_just_fetched(false);
+    argus()
+        .arg("--data-dir")
+        .arg(dir.path())
+        .args(["data", "fetch", "earth-orientation"])
+        .assert()
+        .code(1)
+        .stderr(contains("was last requested at").and(contains("run the same command after")));
+}

@@ -17,7 +17,7 @@ pub use body::Body;
 pub use density::harris_priester;
 pub(crate) use forces::EARTH_RADIUS_KM;
 use forces::EnvSample;
-pub use forces::ForceModel;
+pub use forces::{ForceModel, Zonal};
 pub use integrator::{Dop853, Integrator};
 
 use crate::{AstroError, Environment};
@@ -88,7 +88,7 @@ impl EnvTable {
     /// Fails unless `epoch` lies within the sampled window.
     fn check(&self, epoch: Epoch) -> Result<(), AstroError> {
         match self.window {
-            Some((start, end)) if epoch < start || epoch > end => Err(AstroError::Integration {
+            Some((start, end)) if epoch < start || epoch > end => Err(AstroError::InvalidInput {
                 message: format!(
                     "epoch {epoch} is outside the environment table, which spans {start} to {end}"
                 ),
@@ -150,13 +150,13 @@ impl NumericalPropagator<Dop853> {
 
 impl<I: Integrator> NumericalPropagator<I> {
     /// Propagates `s` to each epoch of `t_out`, which must be strictly
-    /// monotonic, not behind `s.epoch`, and inside `table`'s window.
+    /// increasing, not before `s.epoch`, and inside `table`'s window.
     ///
     /// # Errors
     ///
-    /// [`AstroError::Integration`] if the force model or the integrator's
-    /// settings are invalid, an epoch lies outside `table`, `t_out` is not
-    /// ordered, or integration fails.
+    /// [`AstroError::InvalidInput`] if an epoch lies outside `table` or
+    /// `t_out` is not ordered, [`AstroError::Integration`] if integration
+    /// fails.
     pub fn propagate(
         &self,
         table: &EnvTable,
@@ -164,8 +164,6 @@ impl<I: Integrator> NumericalPropagator<I> {
         body: &Body,
         t_out: &[Epoch],
     ) -> Result<Vec<State<Gcrf>>, AstroError> {
-        self.model.validate()?;
-        self.integrator.validate()?;
         table.check(s.epoch)?;
         for t in t_out {
             table.check(*t)?;

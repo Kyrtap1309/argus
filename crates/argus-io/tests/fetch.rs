@@ -88,6 +88,10 @@ fn status(code: u16) -> Result<HttpResponse, HttpError> {
     })
 }
 
+fn utc(y: i32, mo: u8, d: u8, h: u8, mi: u8) -> Epoch {
+    Epoch::from_gregorian_utc_hms(y, mo, d, h, mi, 0)
+}
+
 fn now() -> Epoch {
     Epoch::from_gregorian_utc_hms(2026, 11, 29, 12, 0, 0)
 }
@@ -147,7 +151,7 @@ fn fetch_stops_at_first_non_200() {
             next_allowed,
         } => {
             assert_eq!(url, CELESTRAK_URLS[1]);
-            assert_eq!(next_allowed.as_deref(), Some("2026-11-29T14:00:00Z"));
+            assert_eq!(*next_allowed, Some(utc(2026, 11, 29, 14, 0)));
         }
         other => panic!("expected Status 403, got {other:?}"),
     }
@@ -160,7 +164,7 @@ fn fetch_stops_at_first_non_200() {
 
     let again = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
     assert!(
-        matches!(again, FetchError::TooSoon { ref next_allowed, .. } if next_allowed == "2026-11-29T14:00:00Z"),
+        matches!(again, FetchError::TooSoon { next_allowed, .. } if next_allowed == utc(2026, 11, 29, 14, 0)),
         "{again:?}"
     );
     assert_eq!(http.requests().len(), 2);
@@ -198,7 +202,7 @@ fn spacetrack_refusal_blocks_for_an_hour() {
     let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
 
     assert!(
-        matches!(err, FetchError::Status { status: 401, next_allowed: Some(ref at), .. } if at == "2026-11-29T13:00:00Z"),
+        matches!(err, FetchError::Status { status: 401, next_allowed: Some(at), .. } if at == utc(2026, 11, 29, 13, 0)),
         "{err:?}"
     );
     let again = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
@@ -241,9 +245,9 @@ fn too_soon_makes_no_request() {
             last_attempt,
             next_allowed,
         } => {
-            assert_eq!(last_attempt, "2026-11-29T11:30:00Z");
+            assert_eq!(*last_attempt, utc(2026, 11, 29, 11, 30));
             assert_eq!(url, EARTH_ORIENTATION_URL);
-            assert_eq!(next_allowed, "2026-11-30T11:30:00Z");
+            assert_eq!(*next_allowed, utc(2026, 11, 30, 11, 30));
         }
         other => panic!("expected TooSoon, got {other:?}"),
     }
@@ -324,7 +328,7 @@ fn earth_orientation_body_that_is_not_a_pck_is_rejected() {
             url, next_allowed, ..
         } => {
             assert_eq!(url, EARTH_ORIENTATION_URL);
-            assert_eq!(next_allowed, "2026-11-30T12:00:00Z");
+            assert_eq!(*next_allowed, utc(2026, 11, 30, 12, 0));
         }
         other => panic!("expected InvalidBody, got {other:?}"),
     }
@@ -350,8 +354,8 @@ fn too_soon_names_the_last_attempt_without_claiming_a_success() {
             next_allowed,
             ..
         } => {
-            assert_eq!(last_attempt, "2026-11-29T12:00:00Z");
-            assert_eq!(next_allowed, "2026-11-29T14:00:00Z");
+            assert_eq!(*last_attempt, utc(2026, 11, 29, 12, 0));
+            assert_eq!(*next_allowed, utc(2026, 11, 29, 14, 0));
         }
         other => panic!("expected TooSoon, got {other:?}"),
     }
@@ -413,7 +417,7 @@ fn celestrak_body_that_is_not_a_json_array_is_rejected() {
     let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
 
     assert!(
-        matches!(err, FetchError::InvalidBody { ref next_allowed, .. } if next_allowed == "2026-11-29T14:00:00Z"),
+        matches!(err, FetchError::InvalidBody { next_allowed, .. } if next_allowed == utc(2026, 11, 29, 14, 0)),
         "{err:?}"
     );
     assert!(err.to_string().contains("2026-11-29T14:00:00Z"), "{err}");
@@ -530,7 +534,7 @@ fn spacetrack_failed_login_body_sends_no_query() {
     let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
 
     assert!(
-        matches!(err, FetchError::LoginRejected { ref next_allowed } if next_allowed == "2026-11-29T13:00:00Z"),
+        matches!(err, FetchError::LoginRejected { next_allowed } if next_allowed == utc(2026, 11, 29, 13, 0)),
         "{err:?}"
     );
     assert!(err.to_string().contains("2026-11-29T13:00:00Z"), "{err}");

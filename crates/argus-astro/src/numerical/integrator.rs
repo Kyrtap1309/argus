@@ -13,22 +13,14 @@ type Rhs<'a> = dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync + 'a;
 
 /// An initial-value solver for 6-component states.
 pub trait Integrator: Send + Sync {
-    /// Checks the integrator's settings, so a bad setting is reported once
-    /// instead of failing every solve.
-    ///
-    /// # Errors
-    ///
-    /// [`AstroError::Integration`] naming the invalid setting.
-    fn validate(&self) -> Result<(), AstroError>;
-
     /// Integrates `rhs` forward from `(t0, y0)` and returns the state at
     /// each of `t_out`, which must be strictly increasing and not before
     /// `t0` (an entry may equal `t0`).
     ///
     /// # Errors
     ///
-    /// [`AstroError::Integration`] if `t_out` is not ordered that way or the
-    /// integration fails.
+    /// [`AstroError::InvalidInput`] if `t_out` is not ordered that way,
+    /// [`AstroError::Integration`] if the integration fails.
     fn solve(
         &self,
         rhs: &Rhs<'_>,
@@ -41,12 +33,38 @@ pub trait Integrator: Send + Sync {
 /// Dormand-Prince 8(5,3) with adaptive steps and 7th-order dense output.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dop853 {
-    /// Relative tolerance.
-    pub rtol: f64,
-    /// Absolute tolerance (km and km/s).
-    pub atol: f64,
-    /// The most steps one solve may take.
-    pub max_steps: usize,
+    rtol: f64,
+    atol: f64,
+    max_steps: usize,
+}
+
+impl Dop853 {
+    /// DOP853 with relative tolerance `rtol`, absolute tolerance `atol` (km
+    /// and km/s) and at most `max_steps` steps per solve.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::InvalidInput`] unless both tolerances are finite and
+    /// positive and `max_steps` is positive.
+    pub fn new(rtol: f64, atol: f64, max_steps: usize) -> Result<Self, AstroError> {
+        for (name, value) in [("rtol", rtol), ("atol", atol)] {
+            if !(value.is_finite() && value > 0.0) {
+                return Err(AstroError::InvalidInput {
+                    message: format!("DOP853 {name} must be finite and positive, got {value}"),
+                });
+            }
+        }
+        if max_steps == 0 {
+            return Err(AstroError::InvalidInput {
+                message: "DOP853 max_steps must be positive, got 0".to_owned(),
+            });
+        }
+        Ok(Self {
+            rtol,
+            atol,
+            max_steps,
+        })
+    }
 }
 
 impl Default for Dop853 {
@@ -69,22 +87,6 @@ impl ODE<f64, Vector6<f64>> for Closure<'_> {
 }
 
 impl Integrator for Dop853 {
-    /// Requires finite, positive `rtol` and `atol` and a positive `max_steps`.
-    fn validate(&self) -> Result<(), AstroError> {
-        let invalid = |message: String| Err(AstroError::Integration { message });
-        for (name, value) in [("rtol", self.rtol), ("atol", self.atol)] {
-            if !(value.is_finite() && value > 0.0) {
-                return invalid(format!(
-                    "DOP853 {name} must be finite and positive, got {value}"
-                ));
-            }
-        }
-        if self.max_steps == 0 {
-            return invalid("DOP853 max_steps must be positive, got 0".to_owned());
-        }
-        Ok(())
-    }
-
     fn solve(
         &self,
         rhs: &Rhs<'_>,
@@ -136,7 +138,7 @@ fn check_output_times(t0: f64, t_out: &[f64]) -> Result<(), AstroError> {
     if ordered {
         Ok(())
     } else {
-        Err(AstroError::Integration {
+        Err(AstroError::InvalidInput {
             message:
                 "output times must be finite, strictly increasing and not before the start time"
                     .to_owned(),

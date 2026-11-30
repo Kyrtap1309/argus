@@ -75,6 +75,12 @@ impl<F: Frame> State<F> {
         }
     }
 
+    /// The position alone.
+    #[must_use]
+    pub const fn position(&self) -> crate::position::Position<F> {
+        crate::position::Position::new(self.position_km)
+    }
+
     /// Stacks position then velocity into `[x, y, z, vx, vy, vz]`.
     #[must_use]
     pub fn to_vector6(&self) -> Vector6<f64> {

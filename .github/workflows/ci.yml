@@ -102,14 +102,9 @@ jobs:
           restore-keys: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-
       - run: cargo build -p argus-cli --locked
       - run: target/debug/argus data fetch pinned
-      # On a cache hit the snapshot may be under 24 h old, and the fetch is
-      # refused as too soon (exit 1). Only that refusal is tolerated.
-      - run: |
-          err="$RUNNER_TEMP/fetch.err"
-          if ! target/debug/argus data fetch earth-orientation 2> "$err"; then
-            cat "$err" >&2
-            grep -q '^not fetched: ' "$err"
-          fi
+      # On a cache hit the snapshot may be under 24 h old; the fetch then
+      # reports it as up to date.
+      - run: target/debug/argus data fetch earth-orientation
       - run: target/debug/argus data verify
       - run: cargo test --workspace --locked
         env:

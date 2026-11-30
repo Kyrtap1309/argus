@@ -66,41 +66,40 @@ pub enum FetchError {
     /// that request succeeded, was refused or returned an unusable body) has
     /// not passed.
     #[error(
-        "`{url}` was last requested at {last_attempt}; the provider allows the next request at \
-         {next_allowed}"
+        "`{url}` was last requested at {}; the provider allows the next request at {}",
+        utc_text(*last_attempt),
+        utc_text(*next_allowed)
     )]
     TooSoon {
         /// The URL that was not requested.
         url: String,
-        /// When it, or its provider, was last requested, UTC
-        /// `YYYY-MM-DDTHH:MM:SSZ`.
-        last_attempt: String,
-        /// When it may be requested again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
-        next_allowed: String,
+        /// When it, or its provider, was last requested.
+        last_attempt: Epoch,
+        /// When it may be requested again.
+        next_allowed: Epoch,
     },
     /// The server answered with a status other than 200.
     #[error(
-        "`{url}` answered HTTP {status}; stopped without retrying. Check the URL or \
-         credentials{}",
-        retry_hint(next_allowed.as_deref())
+        "`{url}` answered HTTP {status}; stopped without retrying{}",
+        blocked_until(*next_allowed)
     )]
     Status {
         /// The requested URL.
         url: String,
         /// The HTTP status code.
         status: u16,
-        /// When this provider may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`;
-        /// `None` for sources without a download limit (pinned files).
-        next_allowed: Option<String>,
+        /// When this provider may be asked again; `None` for sources without
+        /// a download limit (pinned files).
+        next_allowed: Option<Epoch>,
     },
     /// Space-Track answered the login with 200 but reported a failed login.
     #[error(
-        "Space-Track rejected the login; check `SPACETRACK_IDENTITY` and `SPACETRACK_PASSWORD`{}",
-        retry_hint(Some(next_allowed))
+        "Space-Track rejected the login{}",
+        blocked_until(Some(*next_allowed))
     )]
     LoginRejected {
-        /// When Space-Track may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
-        next_allowed: String,
+        /// When Space-Track may be asked again.
+        next_allowed: Epoch,
     },
     /// A downloaded pinned file differs in size or SHA-256 from the manifest.
     #[error(
@@ -115,22 +114,19 @@ pub enum FetchError {
     /// elements, or a binary PCK kernel).
     #[error(
         "`{url}` returned an unexpected body ({reason}); nothing was saved{}",
-        retry_hint(Some(next_allowed))
+        blocked_until(Some(*next_allowed))
     )]
     InvalidBody {
         /// The requested URL.
         url: String,
         /// Why the body was rejected.
         reason: String,
-        /// When this provider may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
-        next_allowed: String,
+        /// When this provider may be asked again.
+        next_allowed: Epoch,
     },
     /// No response was received.
-    ///
-    /// The [`HttpError`] is part of the message and deliberately not the
-    /// `source`, so a report does not print it twice.
-    #[error("{0}; check the network connection and retry")]
-    Transport(HttpError),
+    #[error("no response; check the network connection and retry")]
+    Transport(#[from] HttpError),
     /// Reading or writing the data directory failed.
     #[error(transparent)]
     Data(#[from] DataError),
@@ -144,12 +140,6 @@ pub enum FetchError {
         #[source]
         log: DataError,
     },
-}
-
-impl From<HttpError> for FetchError {
-    fn from(error: HttpError) -> Self {
-        Self::Transport(error)
-    }
 }
 
 /// When each URL last got a response (success or refusal), stored as
@@ -238,8 +228,8 @@ impl FetchLog {
         ) {
             (Some(next), Some(last)) => Err(FetchError::TooSoon {
                 url: url.to_owned(),
-                last_attempt: utc_text(*last),
-                next_allowed: utc_text(next),
+                last_attempt: *last,
+                next_allowed: next,
             }),
             _ => Ok(()),
         }
@@ -401,7 +391,7 @@ pub fn fetch_spacetrack(
         }
         if login_failed(&login.body) {
             return Err(FetchError::LoginRejected {
-                next_allowed: s.next_allowed.clone(),
+                next_allowed: s.next_allowed,
             });
         }
         let body = s.get_ok(SPACETRACK_QUERY_URL)?;
@@ -437,7 +427,7 @@ fn limited<T>(
     }
     let mut session = Session {
         http,
-        next_allowed: utc_text(now + interval),
+        next_allowed: now + interval,
         answered: Vec::new(),
     };
     let result = fetch(&mut session);
@@ -464,7 +454,7 @@ fn limited<T>(
 struct Session<'a> {
     http: &'a dyn Http,
     /// When the provider may be asked again after a refusal.
-    next_allowed: String,
+    next_allowed: Epoch,
     /// The URLs that got a response.
     answered: Vec<String>,
 }
@@ -493,7 +483,7 @@ impl Session<'_> {
         FetchError::InvalidBody {
             url: url.to_owned(),
             reason,
-            next_allowed: self.next_allowed.clone(),
+            next_allowed: self.next_allowed,
         }
     }
 
@@ -519,7 +509,7 @@ impl Session<'_> {
         FetchError::Status {
             url: url.to_owned(),
             status,
-            next_allowed: Some(self.next_allowed.clone()),
+            next_allowed: Some(self.next_allowed),
         }
     }
 }
@@ -572,13 +562,10 @@ fn login_failed(body: &[u8]) -> bool {
 
 /// The end of the [`FetchError::Status`], [`FetchError::LoginRejected`] and
 /// [`FetchError::InvalidBody`] messages.
-fn retry_hint(next_allowed: Option<&str>) -> String {
-    match next_allowed {
-        Some(at) => {
-            format!(". The provider is blocked until {at}; run `argus data fetch` again after that")
-        }
-        None => ", then run `argus data fetch` again".to_owned(),
-    }
+fn blocked_until(next_allowed: Option<Epoch>) -> String {
+    next_allowed.map_or_else(String::new, |at| {
+        format!("; the provider is blocked until {}", utc_text(at))
+    })
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` in UTC.

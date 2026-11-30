@@ -257,15 +257,7 @@ fn parse_site(text: &str) -> Result<Site, String> {
     let [latitude, longitude, altitude] = parts[..] else {
         return Err(expected());
     };
-    if !(-90.0..=90.0).contains(&latitude) || !longitude.is_finite() || !altitude.is_finite() {
-        return Err(expected());
-    }
-    Ok(Site {
-        name: "site".to_owned(),
-        latitude: Deg(latitude),
-        longitude: Deg(longitude),
-        altitude: Km(altitude),
-    })
+    Site::new("site", Deg(latitude), Deg(longitude), Km(altitude)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -290,7 +282,11 @@ mod tests {
     #[test]
     fn site_accepts_negative_values() {
         let site = parse_site("-33.9,-18.4,0.05").unwrap();
-        assert_eq!((site.latitude, site.longitude), (Deg(-33.9), Deg(-18.4)));
+        assert_eq!(
+            (site.latitude(), site.longitude()),
+            (Deg(-33.9), Deg(-18.4))
+        );
+        assert!(parse_site("0,400,0").is_err());
         assert!(parse_site("1,2").is_err());
         assert!(parse_site("91,0,0").is_err());
     }

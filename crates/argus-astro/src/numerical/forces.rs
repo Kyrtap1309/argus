@@ -6,7 +6,6 @@ use nalgebra::Vector3;
 use super::body::Body;
 use super::density::harris_priester;
 use super::third_body::{MU_MOON, MU_SUN, third_body};
-use crate::AstroError;
 
 /// The Earth's gravitational parameter (km³/s²).
 pub(crate) const MU_EARTH: f64 = 398_600.441_8;
@@ -28,14 +27,43 @@ const J: [f64; 5] = [
     -2.272_960_83e-7,
     5.406_812_39e-7,
 ];
-/// The highest supported zonal degree.
-const MAX_ZONAL_DEGREE: u8 = 6;
+/// The zonal harmonics included, up to which degree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zonal {
+    /// No zonal terms.
+    None,
+    /// J2.
+    J2,
+    /// J2 and J3.
+    J3,
+    /// J2 to J4.
+    J4,
+    /// J2 to J5.
+    J5,
+    /// J2 to J6.
+    J6,
+}
+
+impl Zonal {
+    /// The highest degree included, 0 for none.
+    #[must_use]
+    pub const fn degree(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::J2 => 2,
+            Self::J3 => 3,
+            Self::J4 => 4,
+            Self::J5 => 5,
+            Self::J6 => 6,
+        }
+    }
+}
 
 /// Which forces act on the satellite beyond the central body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForceModel {
-    /// Highest zonal harmonic: 0 for none, or 2 to 6 (J2 to J6).
-    pub zonal_degree: u8,
+    /// The zonal harmonics.
+    pub zonal: Zonal,
     /// Harris-Priester atmospheric drag.
     pub drag: bool,
     /// Sun and Moon point-mass gravity.
@@ -49,7 +77,7 @@ impl ForceModel {
     #[must_use]
     pub fn truth() -> Self {
         Self {
-            zonal_degree: MAX_ZONAL_DEGREE,
+            zonal: Zonal::J6,
             drag: true,
             third_body: true,
             srp: true,
@@ -60,7 +88,7 @@ impl ForceModel {
     #[must_use]
     pub fn two_body() -> Self {
         Self {
-            zonal_degree: 0,
+            zonal: Zonal::None,
             drag: false,
             third_body: false,
             srp: false,
@@ -71,22 +99,9 @@ impl ForceModel {
     #[must_use]
     pub fn j2() -> Self {
         Self {
-            zonal_degree: 2,
+            zonal: Zonal::J2,
             ..Self::two_body()
         }
-    }
-
-    /// Rejects an unsupported zonal degree.
-    pub(crate) fn validate(self) -> Result<(), AstroError> {
-        if self.zonal_degree == 1 || self.zonal_degree > MAX_ZONAL_DEGREE {
-            return Err(AstroError::Integration {
-                message: format!(
-                    "zonal degree {} is not supported; use 0 or 2 to {MAX_ZONAL_DEGREE}",
-                    self.zonal_degree
-                ),
-            });
-        }
-        Ok(())
     }
 
     /// The total acceleration at position `r` and velocity `v`.
@@ -99,8 +114,8 @@ impl ForceModel {
     ) -> Vector3<f64> {
         let r_norm = r.norm();
         let mut a = -MU_EARTH / (r_norm * r_norm * r_norm) * r;
-        if self.zonal_degree >= 2 {
-            a += zonal(r, &env.pole, self.zonal_degree);
+        if self.zonal != Zonal::None {
+            a += zonal(r, &env.pole, self.zonal.degree());
         }
         if self.drag {
             a += drag(r, v, env, body.cd_area_mass_m2_kg);

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use argus_astro::AstroError;
 use argus_io::catalog::CatalogError;
-use argus_io::data::{DataError, FetchError};
+use argus_io::data::{DataError, FetchError, SnapshotKind};
 
 /// A command that failed. `main` renders it through [`miette::Report`].
 #[derive(Debug, thiserror::Error)]
@@ -56,4 +56,58 @@ pub enum CliError {
     Astro(#[from] AstroError),
 }
 
-impl miette::Diagnostic for CliError {}
+impl miette::Diagnostic for CliError {
+    fn help<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        let help = match self {
+            Self::Data(e) | Self::Fetch(FetchError::Data(e)) => data_help(e)?,
+            Self::Fetch(e) => fetch_help(e)?,
+            Self::Astro(AstroError::Data { .. }) => "run `argus data verify`; if the file is a \
+                snapshot, delete it and its `.sha256` file so the previous snapshot is used, or \
+                fetch a new one"
+                .to_owned(),
+            Self::Astro(AstroError::OutsideCoverage { .. }) => "choose times inside the \
+                coverage, or run `argus data fetch earth-orientation` for a newer kernel"
+                .to_owned(),
+            _ => return None,
+        };
+        Some(Box::new(help))
+    }
+}
+
+/// The command that fixes a data-directory problem.
+fn data_help(error: &DataError) -> Option<String> {
+    Some(match error {
+        DataError::MissingPinned { .. } => "run `argus data fetch pinned`".to_owned(),
+        DataError::MissingSnapshot {
+            kind: SnapshotKind::EarthOrientation,
+            ..
+        } => "run `argus data fetch earth-orientation`".to_owned(),
+        DataError::MissingSnapshot { .. } => "run `argus data fetch catalog`".to_owned(),
+        DataError::NoDataDir => "pass `--data-dir <DIR>`".to_owned(),
+        _ => return None,
+    })
+}
+
+/// What to do after a failed download.
+fn fetch_help(error: &FetchError) -> Option<String> {
+    Some(match error {
+        FetchError::TooSoon { next_allowed, .. } => {
+            format!("run the same command after {next_allowed}")
+        }
+        FetchError::LoginRejected { next_allowed } => format!(
+            "check `SPACETRACK_IDENTITY` and `SPACETRACK_PASSWORD`, then retry after {next_allowed}"
+        ),
+        FetchError::Status {
+            next_allowed: Some(at),
+            ..
+        }
+        | FetchError::InvalidBody {
+            next_allowed: at, ..
+        } => format!("run the same command after {at}"),
+        FetchError::Status {
+            next_allowed: None, ..
+        } => "check the URL in the data manifest, then run `argus data fetch pinned` again"
+            .to_owned(),
+        _ => return None,
+    })
+}

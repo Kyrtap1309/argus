@@ -71,12 +71,7 @@ fn overhead_target_has_90_deg_elevation() {
         return;
     };
     let epoch = Epoch::from_gregorian_utc_at_midnight(2024, 1, 1);
-    let site = Site {
-        name: "equator".to_owned(),
-        latitude: Deg(0.0),
-        longitude: Deg(0.0),
-        altitude: Km(0.0),
-    };
+    let site = Site::new("equator".to_owned(), Deg(0.0), Deg(0.0), Km(0.0)).unwrap();
     let target_itrf = State::<Itrf>::new(epoch, Vector3::new(7000.0, 0.0, 0.0), Vector3::zeros());
     let target: State<Gcrf> = env.transform(&target_itrf).unwrap();
 
@@ -151,7 +146,7 @@ fn itrf_round_trip() {
 }
 
 #[test]
-fn gcrf_to_itrf_dcm_matches_state_transform() {
+fn gcrf_to_itrf_rotation_matches_state_transform() {
     let Some(env) = common::environment() else {
         return;
     };
@@ -162,18 +157,18 @@ fn gcrf_to_itrf_dcm_matches_state_transform() {
         Vector3::new(1.0, 5.0, 4.0),
     );
     let itrf: State<Itrf> = env.transform(&gcrf).unwrap();
-    let dcm = env.gcrf_to_itrf_dcm(epoch).unwrap();
-    assert!((dcm * gcrf.position_km - itrf.position_km).norm() <= 1e-9);
+    let to_itrf = env.gcrf_to_itrf(epoch).unwrap();
+    assert!(((to_itrf * gcrf.position()).km - itrf.position_km).norm() <= 1e-9);
 
     let early = Epoch::from_gregorian_utc_at_midnight(1990, 1, 1);
     assert!(matches!(
-        env.gcrf_to_itrf_dcm(early),
+        env.gcrf_to_itrf(early),
         Err(AstroError::OutsideCoverage { .. })
     ));
 }
 
 #[test]
-fn unloadable_file_is_named_with_a_hint() {
+fn unloadable_file_is_named() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unloadable-data");
     std::fs::create_dir_all(&dir).unwrap();
     let junk = dir.join("earth-orientation-20261129T0000Z.bpc");
@@ -188,6 +183,4 @@ fn unloadable_file_is_named_with_a_hint() {
         "{err:?}"
     );
     assert!(text.contains(&junk.display().to_string()), "{text}");
-    assert!(text.contains("argus data verify"), "{text}");
-    assert!(text.contains("delete it"), "{text}");
 }

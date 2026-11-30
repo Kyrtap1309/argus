@@ -5,8 +5,9 @@ use std::process::ExitCode;
 
 use argus_core::Epoch;
 use argus_io::data::{
-    FetchError, FileStatus, Manifest, Snapshot, SpaceTrackCredentials, UreqHttp, fetch_celestrak,
-    fetch_earth_orientation, fetch_pinned, fetch_spacetrack, verify,
+    FetchError, FileStatus, Manifest, Snapshot, SnapshotKind, SpaceTrackCredentials, UreqHttp,
+    fetch_celestrak, fetch_earth_orientation, fetch_pinned, fetch_spacetrack, latest_snapshot,
+    verify,
 };
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -57,30 +58,17 @@ enum CatalogSource {
 ///
 /// # Errors
 ///
-/// Any [`CliError`] other than a download refused as too soon, which is
-/// reported on stderr with exit code 1.
+/// Any [`CliError`] of the command. A fetch refused as too soon is not an
+/// error while a snapshot of that kind exists: it is reported as up to date.
 pub fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
     let dir = global.data_dir()?;
     let mut out = Out::new();
     let code = match &args.command {
         DataCommand::Verify => run_verify(&dir, &mut out, global.quiet)?,
-        DataCommand::Fetch(target) => match run_fetch(target, &dir, &mut out, global.quiet) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(CliError::Fetch(FetchError::TooSoon {
-                url,
-                last_attempt,
-                next_allowed,
-            })) => {
-                let utc = |t: &str| t.strip_suffix('Z').unwrap_or(t).to_owned();
-                eprintln!(
-                    "not fetched: {url} was last requested at {} UTC; allowed again at {} UTC",
-                    utc(&last_attempt),
-                    utc(&next_allowed)
-                );
-                ExitCode::FAILURE
-            }
-            Err(e) => return Err(e),
-        },
+        DataCommand::Fetch(target) => {
+            run_fetch(target, &dir, &mut out, global.quiet)?;
+            ExitCode::SUCCESS
+        }
     };
     out.flush()?;
     Ok(code)
@@ -137,9 +125,8 @@ fn run_fetch(target: &FetchTarget, dir: &Path, out: &mut Out, quiet: bool) -> Re
             Ok(())
         }
         FetchTarget::EarthOrientation => {
-            let now = now()?;
-            let snapshot = fetch_earth_orientation(&UreqHttp::new(), dir, now)?;
-            print_snapshot(out, &snapshot, quiet)
+            let fetched = fetch_earth_orientation(&UreqHttp::new(), dir, now()?);
+            report(out, dir, SnapshotKind::EarthOrientation, fetched, quiet)
         }
         FetchTarget::Catalog { source } => {
             let creds = SpaceTrackCredentials::from_env();
@@ -148,23 +135,59 @@ fn run_fetch(target: &FetchTarget, dir: &Path, out: &mut Out, quiet: bool) -> Re
             } else {
                 CatalogSource::Celestrak
             });
-            let snapshot = match source {
-                CatalogSource::Celestrak => fetch_celestrak(&UreqHttp::new(), dir, now()?)?,
+            let (kind, fetched) = match source {
+                CatalogSource::Celestrak => (
+                    SnapshotKind::CatalogCelestrak,
+                    fetch_celestrak(&UreqHttp::new(), dir, now()?),
+                ),
                 CatalogSource::Spacetrack => {
                     let creds = creds.ok_or(CliError::MissingCredentials)?;
-                    fetch_spacetrack(&UreqHttp::new(), dir, &creds, now()?)?
+                    (
+                        SnapshotKind::CatalogSpaceTrack,
+                        fetch_spacetrack(&UreqHttp::new(), dir, &creds, now()?),
+                    )
                 }
             };
-            print_snapshot(out, &snapshot, quiet)
+            report(out, dir, kind, fetched, quiet)
         }
     }
 }
 
-fn print_snapshot(out: &mut Out, snapshot: &Snapshot, quiet: bool) -> Result<(), CliError> {
-    if quiet {
-        return Ok(());
+/// Prints the new snapshot, or the existing one of `kind` when the provider
+/// may not be asked yet.
+fn report(
+    out: &mut Out,
+    dir: &Path,
+    kind: SnapshotKind,
+    fetched: Result<Snapshot, FetchError>,
+    quiet: bool,
+) -> Result<(), CliError> {
+    let line = match fetched {
+        Ok(snapshot) => format!("snapshot {}", snapshot.path.display()),
+        Err(FetchError::TooSoon {
+            url,
+            last_attempt,
+            next_allowed,
+        }) => match latest_snapshot(dir, kind)? {
+            Some(existing) => format!(
+                "up to date {} (next fetch allowed at {next_allowed})",
+                existing.path.display()
+            ),
+            None => {
+                return Err(FetchError::TooSoon {
+                    url,
+                    last_attempt,
+                    next_allowed,
+                }
+                .into());
+            }
+        },
+        Err(e) => return Err(e.into()),
+    };
+    if !quiet {
+        out.line(line)?;
     }
-    out.line(format_args!("snapshot {}", snapshot.path.display()))
+    Ok(())
 }
 
 /// The current time from the system clock.
