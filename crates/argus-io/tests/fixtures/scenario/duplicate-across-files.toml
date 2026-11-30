@@ -1,0 +1,22 @@
+schema_version = 1
+name = "duplicate"
+seed = 1
+start = "2026-12-01T00:00:00 UTC"
+duration = "1d"
+
+[catalog]
+snapshot = "sample"
+
+[truth]
+model = "sgp4"
+
+[network]
+include = ["networks/alpha.toml"]
+
+[[sensor]]
+id = "c-radar"
+kind = "radar"
+latitude_deg = 0.0
+longitude_deg = 0.0
+altitude_km = 0.0
+min_elevation_deg = 5.0

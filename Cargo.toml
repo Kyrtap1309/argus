@@ -25,7 +25,9 @@ criterion = { version = "0.8.2", default-features = false, features = [
 differential-equations = "=0.7.0"
 directories = "6.0.0"
 hifitime = "4.3.2"
-miette = { version = "7.6.0", default-features = false, features = ["fancy"] }
+# Libraries build diagnostics on the bare trait; only the CLI (and tests that
+# render them) enable the graphical handler.
+miette = { version = "7.6.0", default-features = false }
 nalgebra = "0.35.0"
 predicates = "3.1.4"
 proptest = "1.12.0"

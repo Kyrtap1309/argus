@@ -5,5 +5,6 @@
 
 pub mod catalog;
 pub mod data;
+pub mod scenario;
 #[cfg(feature = "test-support")]
 pub mod test_support;

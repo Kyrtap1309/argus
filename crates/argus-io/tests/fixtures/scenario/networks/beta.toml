@@ -1,0 +1,10 @@
+schema_version = 1
+
+[[sensor]]
+id = "b-radar"
+kind = "radar"
+latitude_deg = 40.0
+longitude_deg = 350.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 2500.0
