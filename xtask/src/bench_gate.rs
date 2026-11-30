@@ -1,5 +1,5 @@
 //! The performance gate: the truth propagator over a full-size population
-//! for a week of 1 h windows, with visibility from 20 fictitious sites.
+//! for a week of 1 h windows, finding every pass over 20 fictitious radars.
 //!
 //! The population is a catalog topped up to the target size with synthetic
 //! copies of its own objects (mean anomaly and RAAN shifted by seeded
@@ -13,10 +13,12 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use argus_astro::numerical::NumericalPropagator;
-use argus_astro::{Environment, Population, Site, SiteGeometry};
+use argus_astro::{EngineConfig, Environment, Population, Site};
 use argus_core::Epoch;
+use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
+use argus_sensors::{AnySensor, FieldOfRegard, Radar};
 use serde_json::{Value, json};
 
 /// The population size of the full gate.
@@ -44,8 +46,6 @@ pub const SYNTHETIC_BASE: u64 = 1_000_000;
 pub const MIN_ELEVATION_DEG: f64 = 10.0;
 /// The radar range of every site (km).
 pub const MAX_RANGE_KM: f64 = 6_000.0;
-/// The window length (s).
-const WINDOW_S: f64 = 3_600.0;
 
 /// The 20 fictitious sites (latitude, longitude in degrees): longitudes
 /// every 18°, latitudes alternating +35° and −35°, all at sea level.
@@ -415,14 +415,8 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     if population.elements.is_empty() {
         return Err(format!("{} holds no objects", catalog_path.display()));
     }
-    let sites = SITES[..config.sites]
-        .iter()
-        .map(|&(lat, lon)| {
-            let site = Site::new(format!("gate {lat:+} {lon:+}"), Deg(lat), Deg(lon), Km(0.0))?;
-            SiteGeometry::new(&env, &site, Deg(MIN_ELEVATION_DEG), Km(MAX_RANGE_KM))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+    let sensors = sensors(&env, config.sites)?;
+    let engine = EngineConfig::default();
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
@@ -431,19 +425,22 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let t_start = start();
     let windows = config.days * 24;
     let started = Instant::now();
-    let (pop, samples, visible) = pool.install(|| -> Result<_, String> {
-        let mut pop = Population::from_elements(&env, &population.elements, t_start);
-        let (mut samples, mut visible) = (0_u64, 0_u64);
-        for k in 0..windows {
-            let t0 = t_start + WINDOW_S * f64::from(k);
-            let t1 = t0 + WINDOW_S;
-            let stats = pop
-                .advance(&env, &truth, t1, &sites)
+    let (rejected, survivors, samples, passes) = pool.install(|| -> Result<_, String> {
+        let mut pop = Population::from_elements(&env, &population.elements, t_start, &engine.steps);
+        let (mut samples, mut passes) = (0_u64, 0_u64);
+        let mut t1 = t_start;
+        for _ in 0..windows {
+            let t0 = t1;
+            t1 = t0 + engine.window.0;
+            let out = pop
+                .advance(&env, &truth, t1, &sensors, &engine)
                 .map_err(|e| format!("window {t0} to {t1}: {e}"))?;
-            samples += stats.samples;
-            visible += stats.visible;
+            samples += out.stats.samples;
+            passes += out.stats.passes_closed;
         }
-        Ok((pop, samples, visible))
+        let (rejected, survivors) = (pop.rejected().len(), pop.objects().len());
+        passes += pop.finish(t1).len() as u64;
+        Ok((rejected, survivors, samples, passes))
     })?;
     let wall_s = started.elapsed().as_secs_f64();
     Ok(json!({
@@ -461,12 +458,41 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         "runs": [{
             "threads": threads,
             "wall_s": (wall_s * 1000.0).round() / 1000.0,
-            "rejected": pop.rejected().len(),
-            "survivors": pop.objects().len(),
+            "rejected": rejected,
+            "survivors": survivors,
             "samples": samples,
-            "visible": visible,
+            "passes": passes,
         }],
     }))
+}
+
+/// The first `count` sites of [`SITES`] as radars `test-00`, `test-01`, …
+/// at sea level, with the gate's mask and range and no field-of-regard
+/// limit.
+///
+/// # Errors
+///
+/// A message if a sensor cannot be built.
+pub fn sensors(env: &Environment, count: usize) -> Result<Vec<AnySensor>, String> {
+    SITES[..count.min(SITES.len())]
+        .iter()
+        .enumerate()
+        .map(|(k, &(lat, lon))| {
+            let name = format!("test-{k:02}");
+            let site =
+                Site::new(name.clone(), Deg(lat), Deg(lon), Km(0.0)).map_err(|e| e.to_string())?;
+            Radar::new(
+                env,
+                SensorId(name),
+                site,
+                Deg(MIN_ELEVATION_DEG),
+                Km(MAX_RANGE_KM),
+                FieldOfRegard::ALL_SKY,
+            )
+            .map(AnySensor::Radar)
+            .map_err(|e| e.to_string())
+        })
+        .collect()
 }
 
 /// The Markdown table of `result`: one row per run.
@@ -489,8 +515,8 @@ pub fn table(result: &Value) -> String {
         "CPU: {}\n",
         result["cpu"].as_str().unwrap_or("unknown")
     );
-    out.push_str("| threads | objects | rejected | samples | visible | wall (s) |\n");
-    out.push_str("|--------:|--------:|---------:|--------:|--------:|---------:|\n");
+    out.push_str("| threads | objects | rejected | samples | passes | wall (s) |\n");
+    out.push_str("|--------:|--------:|---------:|--------:|-------:|---------:|\n");
     for run in result["runs"].as_array().into_iter().flatten() {
         let _ = writeln!(
             out,
@@ -499,7 +525,7 @@ pub fn table(result: &Value) -> String {
             result["objects"],
             run["rejected"],
             run["samples"],
-            run["visible"],
+            run["passes"],
             run["wall_s"].as_f64().unwrap_or(f64::NAN),
         );
     }

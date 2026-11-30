@@ -194,12 +194,14 @@ fn drag(
 /// is the shadow model of the solar radiation pressure force.
 #[must_use]
 pub fn in_earth_shadow(r_km: &Vector3<f64>, sun_km: &Vector3<f64>) -> bool {
-    shadowed(r_km, &sun_km.normalize())
+    in_earth_shadow_unit(r_km, &sun_km.normalize())
 }
 
-/// [`in_earth_shadow`] with the Sun direction already normalised.
+/// [`in_earth_shadow`] with the Sun direction `sun_hat` already normalised,
+/// for callers that test many points against one Sun position.
 #[inline]
-fn shadowed(r: &Vector3<f64>, sun_hat: &Vector3<f64>) -> bool {
+#[must_use]
+pub fn in_earth_shadow_unit(r: &Vector3<f64>, sun_hat: &Vector3<f64>) -> bool {
     let along = r.dot(sun_hat);
     along < 0.0 && (r - along * sun_hat).norm() < EARTH_RADIUS_KM
 }
@@ -211,7 +213,7 @@ fn solar_radiation_pressure(
     sun_hat: &Vector3<f64>,
     cr_area_mass_m2_kg: f64,
 ) -> Vector3<f64> {
-    if shadowed(r, sun_hat) {
+    if in_earth_shadow_unit(r, sun_hat) {
         return Vector3::zeros();
     }
     let from_sun = r - sun_km;

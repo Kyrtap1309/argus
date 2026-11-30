@@ -2596,6 +2596,7 @@ dependencies = [
  "argus-astro",
  "argus-core",
  "argus-io",
+ "argus-sensors",
  "assert_cmd",
  "cargo_metadata",
  "predicates",

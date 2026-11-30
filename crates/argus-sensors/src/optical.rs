@@ -1,7 +1,7 @@
 //! An optical sensor: geometric visibility of a sunlit target from a dark
 //! site.
 
-use argus_astro::{Environment, Site, in_earth_shadow};
+use argus_astro::{Environment, Site, in_earth_shadow_unit};
 use argus_core::frame::Itrf;
 use argus_core::position::Position;
 use argus_core::sensor::{Sensor, SensorId, Sky, Station};
@@ -144,10 +144,13 @@ impl Sensor for Optical {
         self.geometry.lower_elevation()
     }
 
+    /// Darkness depends only on the sensor and the time, and fails for
+    /// about half of all samples, so it is tested first; `sky.sun_unit`
+    /// saves normalising the Sun direction for every target.
     #[inline]
     fn sees(&self, target: &Position<Itrf>, sky: &Sky) -> bool {
-        self.geometry.sees(target)
-            && self.site_is_dark(&sky.sun_itrf_km)
-            && !in_earth_shadow(&target.km, &sky.sun_itrf_km)
+        self.site_is_dark(&sky.sun_itrf_km)
+            && self.geometry.sees(target)
+            && !in_earth_shadow_unit(&target.km, &sky.sun_unit)
     }
 }

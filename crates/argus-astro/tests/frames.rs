@@ -65,6 +65,23 @@ fn vallado_teme_to_gcrf_and_itrf() {
 }
 
 #[test]
+fn teme_to_gcrf_rotation_matches_the_state_transform() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let epoch = Epoch::from_gregorian_utc_at_midnight(2026, 12, 1);
+    let teme = State::<Teme>::new(
+        epoch,
+        Vector3::new(5094.18, 6127.64, 6380.34),
+        Vector3::new(-4.746, 0.786, 5.532),
+    );
+    let gcrf: State<Gcrf> = env.transform(&teme).unwrap();
+    let rotation = env.teme_to_gcrf(epoch).unwrap();
+    let rotated = rotation * teme.position();
+    assert_close("TEME->GCRF", rotated.km, gcrf.position_km, 1e-6);
+}
+
+#[test]
 fn overhead_target_has_90_deg_elevation() {
     let Some(env) = common::environment() else {
         return;

@@ -6,7 +6,7 @@ use anise::constants::frames::{EARTH_ITRF93, GCRF, MOON_J2000, SUN_J2000};
 use anise::constants::orientations::ITRF93;
 use anise::prelude::{Almanac, Frame, Orbit};
 use argus_core::Epoch;
-use argus_core::frame::{Gcrf, Itrf};
+use argus_core::frame::{Gcrf, Itrf, Teme};
 use argus_core::position::{Position, Rotation};
 use argus_core::state::State;
 use argus_core::units::{Deg, Km, KmPerS};
@@ -98,6 +98,20 @@ impl Environment {
     pub fn gcrf_to_itrf(&self, epoch: Epoch) -> Result<Rotation<Gcrf, Itrf>, AstroError> {
         self.almanac
             .rotate(GCRF, EARTH_ITRF93, epoch)
+            .map(|dcm| Rotation::from_matrix(dcm.rot_mat))
+            .map_err(|e| AstroError::from_orientation(&e, epoch, self.coverage))
+    }
+
+    /// The rotation taking TEME vectors (the frame SGP4 outputs in) to GCRF
+    /// at `epoch`.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::OutsideCoverage`] if the Earth-orientation data does not
+    /// cover the epoch, or [`AstroError::Anise`] for other ANISE failures.
+    pub fn teme_to_gcrf(&self, epoch: Epoch) -> Result<Rotation<Teme, Gcrf>, AstroError> {
+        self.almanac
+            .rotate(Teme::frame(), GCRF, epoch)
             .map(|dcm| Rotation::from_matrix(dcm.rot_mat))
             .map_err(|e| AstroError::from_orientation(&e, epoch, self.coverage))
     }

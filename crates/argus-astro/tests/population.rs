@@ -1,13 +1,15 @@
 //! Lockstep population propagation and the visibility kernel.
 
 mod common;
+#[path = "common/radar.rs"]
+mod radar;
 
 use std::path::Path;
 
 use argus_astro::numerical::{Body, Dop853, NumericalPropagator};
 use argus_astro::{AstroError, Sgp4, Site};
 use argus_astro::{
-    Environment, PopObject, Population, SiteGeometry, WindowStats, step_for_mean_motion,
+    EngineConfig, Environment, PopObject, Population, SampleSteps, SiteGeometry, WindowOutput,
 };
 use argus_core::frame::Gcrf;
 use argus_core::id::NoradId;
@@ -18,6 +20,7 @@ use argus_core::{Duration, Epoch};
 use nalgebra::Vector3;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
+use radar::TestRadar;
 
 fn sample_elements() -> Vec<sgp4::Elements> {
     let path =
@@ -42,7 +45,7 @@ fn site(name: &str, lat: f64, lon: f64, alt: f64) -> Site {
     Site::new(name.to_owned(), Deg(lat), Deg(lon), Km(alt)).unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn sites(env: &Environment) -> Vec<SiteGeometry> {
+fn sites(env: &Environment) -> Vec<TestRadar> {
     [
         site("Kiruna", 67.857, 20.964, 0.4),
         site("Canberra", -35.402, 148.982, 0.69),
@@ -50,7 +53,11 @@ fn sites(env: &Environment) -> Vec<SiteGeometry> {
         site("Hawaii", 20.71, -156.26, 3.05),
     ]
     .iter()
-    .map(|s| SiteGeometry::new(env, s, Deg(10.0), Km(45_000.0)).unwrap_or_else(|e| panic!("{e}")))
+    .map(|s| {
+        let geometry =
+            SiteGeometry::new(env, s, Deg(10.0), Km(45_000.0)).unwrap_or_else(|e| panic!("{e}"));
+        TestRadar::new(s.name(), geometry)
+    })
     .collect()
 }
 
@@ -143,7 +150,7 @@ fn rejected_elements_are_counted_not_fatal() {
     bad.eccentricity = 0.99999;
     elements.push(bad);
 
-    let pop = Population::from_elements(&env, &elements, start());
+    let pop = Population::from_elements(&env, &elements, start(), &SampleSteps::default());
     println!("rejected: {:?}", pop.rejected());
     assert_eq!(pop.rejected().len(), 1);
     assert_eq!(pop.rejected()[0].0.0, 99_999);
@@ -153,26 +160,44 @@ fn rejected_elements_are_counted_not_fatal() {
 
 #[test]
 fn step_policy_by_mean_motion() {
-    assert_eq!(step_for_mean_motion(15.0), Seconds(20.0));
-    assert_eq!(step_for_mean_motion(2.0), Seconds(120.0));
-    assert_eq!(step_for_mean_motion(1.0027), Seconds(600.0));
-    assert_eq!(step_for_mean_motion(0.5), Seconds(600.0));
+    let steps = SampleSteps::default();
+    assert_eq!(steps.for_mean_motion(15.0), Seconds(20.0));
+    assert_eq!(steps.for_mean_motion(2.0), Seconds(120.0));
+    assert_eq!(steps.for_mean_motion(1.0027), Seconds(600.0));
+    assert_eq!(steps.for_mean_motion(0.5), Seconds(600.0));
+    let custom = SampleSteps {
+        leo: Seconds(10.0),
+        meo: Seconds(60.0),
+        geo: Seconds(300.0),
+    };
+    assert_eq!(custom.for_mean_motion(15.0), Seconds(10.0));
+    assert_eq!(custom.for_mean_motion(2.0), Seconds(60.0));
+    assert_eq!(custom.for_mean_motion(0.5), Seconds(300.0));
+}
+
+/// `from_elements` with the default steps.
+fn population(env: &Environment, t0: Epoch) -> Population {
+    Population::from_elements(env, &sample_elements(), t0, &SampleSteps::default())
+}
+
+/// One window with the default engine configuration.
+fn advance(env: &Environment, pop: &mut Population, t1: Epoch) -> Result<WindowOutput, AstroError> {
+    pop.advance(env, &truth(), t1, &sites(env), &EngineConfig::default())
 }
 
 /// Runs one 1 h window over the sample catalog on a pool of `threads`.
-fn run_window(env: &Environment, threads: usize) -> (WindowStats, Population) {
+fn run_window(env: &Environment, threads: usize) -> (WindowOutput, Population) {
     let t0 = start();
     let t1 = t0 + 3600.0;
-    let mut pop = Population::from_elements(env, &sample_elements(), t0);
-    let sites = sites(env);
+    let mut pop = population(env, t0);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .unwrap_or_else(|e| panic!("thread pool: {e}"));
-    let stats = pool
-        .install(|| pop.advance(env, &truth(), t1, &sites))
+    let out = pool
+        .install(|| advance(env, &mut pop, t1))
         .unwrap_or_else(|e| panic!("window: {e}"));
-    (stats, pop)
+    (out, pop)
 }
 
 #[test]
@@ -180,11 +205,12 @@ fn window_is_deterministic_across_thread_counts() {
     let Some(env) = common::environment() else {
         return;
     };
-    let (stats_1, pop_1) = run_window(&env, 1);
-    let (stats_4, pop_4) = run_window(&env, 4);
-    println!("1 thread: {stats_1:?}; 4 threads: {stats_4:?}");
-    assert_eq!(stats_1, stats_4);
-    assert!(stats_1.visible > 0);
+    let (out_1, pop_1) = run_window(&env, 1);
+    let (out_4, pop_4) = run_window(&env, 4);
+    println!("1 thread: {:?}; 4 threads: {:?}", out_1.stats, out_4.stats);
+    assert_eq!(out_1, out_4);
+    assert!(out_1.stats.passes_closed > 0);
+    assert_ne!(out_1.started.len(), 0);
     assert_eq!(pop_1.rejected(), pop_4.rejected());
     assert_eq!(pop_1.objects().len(), pop_4.objects().len());
     let t1 = start() + 3600.0;
@@ -203,22 +229,36 @@ fn windows_chain_without_double_counting() {
     };
     let t0 = start();
     let (mid, t1) = (t0 + 1800.0, t0 + 3600.0);
-    let sites = sites(&env);
-    let elements = sample_elements();
 
-    let mut whole = Population::from_elements(&env, &elements, t0);
-    let one = whole.advance(&env, &truth(), t1, &sites).unwrap();
+    let mut whole = population(&env, t0);
+    let one = advance(&env, &mut whole, t1).unwrap();
+    let one_end = whole.finish(t1);
 
-    let mut halves = Population::from_elements(&env, &elements, t0);
-    let first = halves.advance(&env, &truth(), mid, &sites).unwrap();
-    let second = halves.advance(&env, &truth(), t1, &sites).unwrap();
+    let mut halves = population(&env, t0);
+    let first = advance(&env, &mut halves, mid).unwrap();
+    let second = advance(&env, &mut halves, t1).unwrap();
+    let halves_end = halves.finish(t1);
 
     // 70 LEO objects at 20 s, 14 MEO at 120 s and 16 GEO at 600 s.
-    assert_eq!(one.samples, 70 * 180 + 14 * 30 + 16 * 6);
-    assert_eq!(first.samples + second.samples, one.samples);
-    println!("whole {one:?}; halves {first:?} + {second:?}");
-    let drift = one.visible.abs_diff(first.visible + second.visible);
-    assert!(drift <= 2, "visible counts differ by {drift}");
+    assert_eq!(one.stats.samples, 70 * 180 + 14 * 30 + 16 * 6);
+    assert_eq!(
+        first.stats.samples + second.stats.samples,
+        one.stats.samples
+    );
+    println!(
+        "whole {:?}; halves {:?} + {:?}",
+        one.stats, first.stats, second.stats
+    );
+    // Every pass is found once, whichever way the hour is cut.
+    let count = |closed: usize, open: usize| closed + open;
+    assert_eq!(
+        count(one.closed.len(), one_end.len()),
+        count(first.closed.len() + second.closed.len(), halves_end.len())
+    );
+    assert_eq!(
+        one.started.len(),
+        first.started.len() + second.started.len()
+    );
 }
 
 #[test]
@@ -228,9 +268,7 @@ fn re_entering_objects_move_to_rejected_in_order() {
     };
     let t0 = start();
     let t1 = t0 + 3600.0;
-    let mut objects = Population::from_elements(&env, &sample_elements(), t0)
-        .objects()
-        .to_vec();
+    let mut objects = population(&env, t0).objects().to_vec();
     let (first, second) = (objects[10].norad, objects[40].norad);
     // 150 km up and falling at 1 km/s: below 100 km within a minute.
     for k in [10, 40] {
@@ -242,8 +280,9 @@ fn re_entering_objects_move_to_rejected_in_order() {
     }
     let mut pop = Population::new(t0, objects).unwrap();
 
-    let stats = pop.advance(&env, &truth(), t1, &sites(&env)).unwrap();
+    let out = advance(&env, &mut pop, t1).unwrap();
     println!("rejected: {:?}", pop.rejected());
+    assert_eq!(out.rejected, pop.rejected());
     let rejected: Vec<_> = pop.rejected().iter().map(|(norad, _)| *norad).collect();
     assert_eq!(rejected, [first, second]);
     assert!(
@@ -254,7 +293,7 @@ fn re_entering_objects_move_to_rejected_in_order() {
     assert_eq!(pop.objects().len(), 98);
     assert_eq!(pop.epoch(), t1);
     assert!(pop.objects().iter().all(|o| o.state.epoch == t1));
-    assert!(stats.samples > 0 && stats.visible > 0);
+    assert!(out.stats.samples > 0 && out.stats.passes_closed > 0);
 }
 
 #[test]
@@ -289,17 +328,10 @@ fn window_before_the_epoch_is_an_error_and_leaves_population_unchanged() {
         return;
     };
     let t0 = start();
-    let mut pop = Population::from_elements(&env, &sample_elements(), t0);
+    let mut pop = population(&env, t0);
     let before = pop.clone();
 
-    let err = pop
-        .advance(
-            &env,
-            &truth(),
-            t0 - Duration::from_seconds(60.0),
-            &sites(&env),
-        )
-        .unwrap_err();
+    let err = advance(&env, &mut pop, t0 - Duration::from_seconds(60.0)).unwrap_err();
     assert!(matches!(err, AstroError::InvalidInput { .. }), "{err:?}");
     assert_eq!(pop.epoch(), before.epoch());
     assert_eq!(pop.objects(), before.objects());

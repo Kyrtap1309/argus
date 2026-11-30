@@ -65,9 +65,7 @@ fn equator_station(lon_deg: f64) -> Station {
 }
 
 fn no_sun() -> Sky {
-    Sky {
-        sun_itrf_km: Vector3::new(AU_KM, 0.0, 0.0),
-    }
+    Sky::new(Vector3::new(AU_KM, 0.0, 0.0))
 }
 
 fn all_sky() -> FieldOfRegard {
@@ -208,9 +206,7 @@ fn dark_site_case(sun_el: f64) -> bool {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let sun_dir = line_of_sight(&station.up, 0.0, sun_el, 0.0);
-    let sky = Sky {
-        sun_itrf_km: station.position.km + AU_KM * sun_dir,
-    };
+    let sky = Sky::new(station.position.km + AU_KM * sun_dir);
     let target = Position::<Itrf>::new(station.position.km + 2000.0 * station.up);
     optical.sees(&target, &sky)
 }

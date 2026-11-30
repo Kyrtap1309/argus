@@ -28,10 +28,28 @@ pub struct Station {
 }
 
 /// What every sensor may need at one instant, besides the target.
+///
+/// Build it with [`Sky::new`], so the derived fields match the Sun
+/// position. The pass finder builds one per sample time and shares it
+/// between all objects and sensors.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
     /// The Sun's position relative to the Earth's centre, in ITRF93 (km).
     pub sun_itrf_km: Vector3<f64>,
+    /// `sun_itrf_km` normalised: the direction of the Sun.
+    pub sun_unit: Vector3<f64>,
+}
+
+impl Sky {
+    /// The sky with the Sun at `sun_itrf_km` (ITRF93, km from the Earth's
+    /// centre).
+    #[must_use]
+    pub fn new(sun_itrf_km: Vector3<f64>) -> Self {
+        Self {
+            sun_itrf_km,
+            sun_unit: sun_itrf_km.normalize(),
+        }
+    }
 }
 
 /// A sensor that decides, from geometry alone, whether it sees a target.
@@ -72,6 +90,13 @@ mod tests {
             position: Position::new(Vector3::new(6378.0, 0.0, 0.0)),
             up: Vector3::x(),
         }
+    }
+
+    #[test]
+    fn sky_holds_the_sun_direction() {
+        let sky = Sky::new(Vector3::new(0.0, 3.0, 4.0));
+        assert_eq!(sky.sun_itrf_km, Vector3::new(0.0, 3.0, 4.0));
+        assert_abs_diff_eq!(sky.sun_unit, Vector3::new(0.0, 0.6, 0.8));
     }
 
     #[test]

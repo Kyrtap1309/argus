@@ -15,6 +15,7 @@ workspace = true
 argus-astro = { path = "../crates/argus-astro" }
 argus-core = { path = "../crates/argus-core" }
 argus-io = { path = "../crates/argus-io" }
+argus-sensors = { path = "../crates/argus-sensors" }
 cargo_metadata.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
