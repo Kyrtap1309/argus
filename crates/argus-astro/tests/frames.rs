@@ -2,6 +2,7 @@
 
 mod common;
 
+use approx::assert_abs_diff_eq;
 use argus_astro::{AstroError, Site};
 use argus_core::Epoch;
 use argus_core::frame::{Gcrf, Itrf, Teme};
@@ -22,18 +23,16 @@ fn assert_close(label: &str, got: Vector3<f64>, want: Vector3<f64>, tol_km: f64)
         residual.z,
         residual.norm()
     );
-    for i in 0..3 {
-        assert!(
-            residual[i].abs() <= tol_km,
-            "{label} axis {i}: got {got:?}, want {want:?}"
-        );
-    }
+    assert_abs_diff_eq!(got, want, epsilon = tol_km);
 }
 
 /// Vallado, *Fundamentals of Astrodynamics and Applications*, Example 3-15
 /// (also Vallado et al. 2006, "Revisiting Spacetrack Report #3").
 #[test]
-#[allow(clippy::unreadable_literal)] // reference values, copied verbatim
+#[expect(
+    clippy::unreadable_literal,
+    reason = "reference values, copied verbatim"
+)]
 fn vallado_teme_to_gcrf_and_itrf() {
     let Some(env) = common::environment() else {
         return;
@@ -76,16 +75,8 @@ fn overhead_target_has_90_deg_elevation() {
     let target: State<Gcrf> = env.transform(&target_itrf).unwrap();
 
     let look = env.look(&site, &target).unwrap();
-    assert!(
-        (look.elevation.0 - 90.0).abs() <= 1e-6,
-        "elevation {:?}",
-        look.elevation
-    );
-    assert!(
-        (look.range.0 - (7000.0 - 6378.137)).abs() <= 1e-3,
-        "range {:?}",
-        look.range
-    );
+    assert_abs_diff_eq!(look.elevation.0, 90.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(look.range.0, 7000.0 - 6378.137, epsilon = 1e-3);
 }
 
 #[test]
@@ -158,7 +149,11 @@ fn gcrf_to_itrf_rotation_matches_state_transform() {
     );
     let itrf: State<Itrf> = env.transform(&gcrf).unwrap();
     let to_itrf = env.gcrf_to_itrf(epoch).unwrap();
-    assert!(((to_itrf * gcrf.position()).km - itrf.position_km).norm() <= 1e-9);
+    assert_abs_diff_eq!(
+        (to_itrf * gcrf.position()).km,
+        itrf.position_km,
+        epsilon = 1e-9
+    );
 
     let early = Epoch::from_gregorian_utc_at_midnight(1990, 1, 1);
     assert!(matches!(

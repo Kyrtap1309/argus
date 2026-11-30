@@ -37,7 +37,7 @@ const MAX_ROWS: u32 = 1_000_000;
 
 /// `argus propagate …`.
 #[derive(Debug, Args)]
-pub struct PropagateArgs {
+pub(crate) struct PropagateArgs {
     /// The object's NORAD catalog number (25544 is the ISS).
     #[arg(long, value_name = "ID", value_parser = parse_norad, allow_hyphen_values = true)]
     norad: u64,
@@ -107,7 +107,7 @@ enum Model {
 /// be found, [`CliError::Data`] naming a missing data file,
 /// [`CliError::Reentered`] if a state is below 100 km, and
 /// [`CliError::Astro`] if SGP4 rejects the object or propagation fails.
-pub fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
+pub(crate) fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
     let times = output_times(args.from, args.to, args.step)?;
     let dir = global.data_dir()?;
     let catalog = match &args.catalog {
@@ -202,11 +202,15 @@ fn output_times(from: Epoch, to: Epoch, step: f64) -> Result<Vec<Epoch>, CliErro
             "`--from` to `--to` at `--step {step}` gives more than {MAX_ROWS} rows; use a larger step"
         )));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`intervals` is non-negative and below MAX_ROWS"
+    )]
     let count = intervals.floor() as u64 + 1;
     Ok((0..count)
         .map(|k| {
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "at most MAX_ROWS rows")]
             let offset = Duration::from_seconds(step * k as f64);
             from + offset
         })

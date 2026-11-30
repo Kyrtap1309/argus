@@ -28,4 +28,5 @@ ureq.workspace = true
 test-support = []
 
 [dev-dependencies]
+approx.workspace = true
 tempfile.workspace = true

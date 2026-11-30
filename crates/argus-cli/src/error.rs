@@ -8,7 +8,7 @@ use argus_io::data::{DataError, FetchError, SnapshotKind};
 
 /// A command that failed. `main` renders it through [`miette::Report`].
 #[derive(Debug, thiserror::Error)]
-pub enum CliError {
+pub(crate) enum CliError {
     /// `--source spacetrack` without the credentials in the environment.
     #[error("set SPACETRACK_IDENTITY and SPACETRACK_PASSWORD to fetch from Space-Track")]
     MissingCredentials,

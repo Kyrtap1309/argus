@@ -165,8 +165,10 @@ impl Population {
 
 /// Whole milliseconds in `d`, rounded.
 fn millis(d: Duration) -> i64 {
-    // Windows and steps are far below 2^53 ms.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "windows and steps are far below 2^53 ms"
+    )]
     let ms = (d.to_seconds() * 1000.0).round() as i64;
     ms
 }
@@ -183,8 +185,10 @@ fn sample_offsets(step_ms: i64, window_ms: i64) -> impl Iterator<Item = i64> {
 /// (at most one day).
 fn step_ms(step: Seconds) -> Option<i64> {
     let ms = (step.0 * 1000.0).round();
-    // The range check bounds `ms`, and NaN fails it.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the range check bounds `ms`, and NaN fails it"
+    )]
     (1.0..=86_400_000.0).contains(&ms).then_some(ms as i64)
 }
 
@@ -288,8 +292,7 @@ impl Population {
 
 /// `t0` plus `ms` milliseconds.
 fn at(t0: Epoch, ms: i64) -> Epoch {
-    // Offsets are far below 2^53 ms.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "offsets are far below 2^53 ms")]
     let ms = ms as f64;
     t0 + Duration::from_milliseconds(ms)
 }

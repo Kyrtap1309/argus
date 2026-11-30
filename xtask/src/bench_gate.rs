@@ -191,8 +191,11 @@ impl SplitMix64 {
 
     /// A uniform value in `[0, 1)`.
     pub fn next_unit(&mut self) -> f64 {
-        // The top 53 bits are exact in an f64; 2^-53 is half of EPSILON.
-        #[allow(clippy::cast_precision_loss)]
+        // 2^-53 is half of EPSILON.
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the top 53 bits are exact in an f64"
+        )]
         let bits = (self.next_u64() >> 11) as f64;
         bits * f64::EPSILON / 2.0
     }

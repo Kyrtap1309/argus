@@ -3,6 +3,7 @@
 
 mod common;
 
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use std::f64::consts::{PI, TAU};
 use std::path::Path;
 
@@ -74,7 +75,7 @@ fn zonal_energy(s: &State<Gcrf>, degree: usize) -> f64 {
     let mut perturbation = 0.0;
     let mut ratio_n = RE / r;
     for n in 2..=degree {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "a degree of at most 6")]
         let nf = n as f64;
         p[n] = ((2.0 * nf - 1.0) * sin_lat * p[n - 1] - (nf - 1.0) * p[n - 2]) / nf;
         ratio_n *= RE / r;
@@ -142,7 +143,7 @@ fn j2_node_regression_matches_analytic() {
         times.push((s.epoch - epoch()).to_seconds());
         nodes.push(node);
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred samples")]
     let count = out.len() as f64;
     let (a_mean, e_mean, i_mean) = (sum_a / count, sum_e / count, sum_i / count);
 
@@ -230,30 +231,32 @@ fn harris_priester_bounds() {
     let apex = Vector3::new(lag.cos(), lag.sin(), 0.0);
     let apex_rho = harris_priester(&(apex * (RE + 400.0)), &sun, &pole);
     let antapex_rho = harris_priester(&(-apex * (RE + 400.0)), &sun, &pole);
-    assert!(
-        (apex_rho - max_400).abs() <= max_400 * 1e-9,
-        "apex {apex_rho}"
-    );
-    assert!(
-        (antapex_rho - min_400).abs() <= min_400 * 1e-9,
-        "antapex {antapex_rho}"
-    );
+    assert_relative_eq!(apex_rho, max_400, max_relative = 1e-9);
+    assert_relative_eq!(antapex_rho, min_400, max_relative = 1e-9);
 }
 
 #[test]
 fn bstar_to_body() {
     let body = Body::from_bstar(1e-4);
     let want = 0.001_274;
-    assert!(
-        (body.cd_area_mass_m2_kg - want).abs() <= want * 0.01,
-        "Cd*A/m {}",
-        body.cd_area_mass_m2_kg
+    assert_relative_eq!(body.cd_area_mass_m2_kg, want, max_relative = 0.01);
+    assert_abs_diff_eq!(body.cr_area_mass_m2_kg, 0.013, epsilon = 1e-15);
+    assert_abs_diff_eq!(
+        Body::from_bstar(0.0).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
     );
-    assert!((body.cr_area_mass_m2_kg - 0.013).abs() < 1e-15);
-    assert!((Body::from_bstar(0.0).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
-    assert!((Body::from_bstar(-1e-4).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
-    // 1.0 m^2/kg corresponds to B* of about 0.078 per Earth radius.
-    assert!((Body::from_bstar(0.5).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
+    assert_abs_diff_eq!(
+        Body::from_bstar(-1e-4).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
+    );
+    // B* = 0.5 maps above the 1.0 m^2/kg plausibility limit, so the default applies.
+    assert_abs_diff_eq!(
+        Body::from_bstar(0.5).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
+    );
 }
 
 #[test]
@@ -269,7 +272,7 @@ fn dop853_rejects_unordered_output_times() {
         .solve(&rhs, 0.0, y0, &[0.0, 1.0], None)
         .unwrap();
     assert_eq!(out[0], y0);
-    assert!((out[1][0] - (-1.0_f64).exp()).abs() < 1e-9);
+    assert_abs_diff_eq!(out[1][0], (-1.0_f64).exp(), epsilon = 1e-9);
 }
 
 #[test]
@@ -323,7 +326,7 @@ fn environment_sun_moon_and_pole() {
     println!("Sun {sun:.5} AU, Moon {moon:.0} km, pole {tilt:.4} deg from GCRF z");
     assert!((0.98..1.02).contains(&sun));
     assert!((356_000.0..407_000.0).contains(&moon));
-    assert!((pole.norm() - 1.0).abs() < 1e-12);
+    assert_abs_diff_eq!(pole.norm(), 1.0, epsilon = 1e-12);
     // Precession moves the pole about 20 arcsec per year, so about 0.15
     // degrees between J2000 and 2026.
     assert!((0.1..0.2).contains(&tilt), "pole tilt {tilt} deg");

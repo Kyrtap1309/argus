@@ -348,6 +348,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::print_stdout,
+        reason = "the measured errors go in the test log"
+    )]
     fn dense_output_is_as_accurate_as_the_steps() {
         let t_out: Vec<f64> = (1..=400).map(|k| 0.1 * f64::from(k) + 0.0123).collect();
         let integrator = Dop853::default();

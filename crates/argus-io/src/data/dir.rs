@@ -79,7 +79,7 @@ pub fn locate(dir: &Path, manifest: &Manifest) -> Result<DataFiles, DataError> {
 }
 
 /// The path of the pinned file `name`, if the manifest lists it and it exists.
-fn pinned(dir: &Path, manifest: &Manifest, name: &str) -> Result<PathBuf, DataError> {
+pub(crate) fn pinned(dir: &Path, manifest: &Manifest, name: &str) -> Result<PathBuf, DataError> {
     let path = dir.join(name);
     if manifest.file(name).is_some() && path.is_file() {
         Ok(path)

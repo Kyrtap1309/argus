@@ -1,5 +1,8 @@
 //! Domain types, time and units shared by the Argus crates.
 
+// Libraries report through return values; only the binaries print.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod frame;
 pub mod id;
 pub mod position;

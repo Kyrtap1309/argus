@@ -1,5 +1,8 @@
 //! Adapters over ANISE, hifitime and sgp4; force models; propagator.
 
+// Libraries report through return values; only the binaries print.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 mod env;
 mod error;
 mod frames;

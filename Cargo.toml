@@ -12,6 +12,7 @@ publish = false
 repository = "https://github.com/Kyrtap1309/argus"
 
 [workspace.dependencies]
+approx = "0.5.1"
 anise = { version = "0.10.6", default-features = false }
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
@@ -50,12 +51,15 @@ unused_dependencies = "deny"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 expect_used = "warn"
 unwrap_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 
 # The numeric hot path is optimised in dev and test builds too, so the
 # data-backed tests and `bench-gate --quick` run in reasonable time. Only

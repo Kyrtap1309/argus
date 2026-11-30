@@ -68,13 +68,15 @@ impl_linear_ops!(Km, KmPerS, Seconds);
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
     fn deg_rad_round_trip() {
         let rad = Deg(180.0).to_rad();
-        assert!((rad.0 - std::f64::consts::PI).abs() < 1e-12);
-        assert!((rad.to_deg().0 - 180.0).abs() < 1e-12);
+        assert_abs_diff_eq!(rad.0, std::f64::consts::PI, epsilon = 1e-12);
+        assert_abs_diff_eq!(rad.to_deg().0, 180.0, epsilon = 1e-12);
     }
 
     #[test]

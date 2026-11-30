@@ -206,6 +206,8 @@ fn solar_radiation_pressure(
 
 #[cfg(test)]
 mod tests {
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
+
     use super::*;
 
     /// Central differences of the zonal potential.
@@ -238,7 +240,7 @@ mod tests {
         for degree in 2..=6 {
             let got = zonal(&r, &Vector3::z(), degree);
             let want = zonal_gradient(&r, degree);
-            assert!((got - want).norm() <= want.norm() * 1e-6, "degree {degree}");
+            assert_relative_eq!(got, want, max_relative = 1e-6);
         }
     }
 
@@ -261,6 +263,6 @@ mod tests {
             0.013,
         );
         assert!(lit.x < 0.0);
-        assert!((lit.norm() - 4.56e-9 * 0.013).abs() < 1e-14);
+        assert_abs_diff_eq!(lit.norm(), 4.56e-9 * 0.013, epsilon = 1e-14);
     }
 }

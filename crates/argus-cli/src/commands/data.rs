@@ -16,7 +16,7 @@ use crate::error::CliError;
 
 /// `argus data …`.
 #[derive(Debug, Args)]
-pub struct DataArgs {
+pub(crate) struct DataArgs {
     #[command(subcommand)]
     command: DataCommand,
 }
@@ -60,7 +60,7 @@ enum CatalogSource {
 ///
 /// Any [`CliError`] of the command. A fetch refused as too soon is not an
 /// error while a snapshot of that kind exists: it is reported as up to date.
-pub fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
+pub(crate) fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
     let dir = global.data_dir()?;
     let mut out = Out::new();
     let code = match &args.command {

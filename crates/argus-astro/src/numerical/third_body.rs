@@ -24,6 +24,8 @@ pub(crate) fn third_body(r: &Vector3<f64>, s: &Vector3<f64>, mu: f64) -> Vector3
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_relative_eq;
+
     use super::*;
 
     #[test]
@@ -33,6 +35,6 @@ mod tests {
         let d = s - r;
         let direct = MU_MOON * (d / d.norm().powi(3) - s / s.norm().powi(3));
         let battin = third_body(&r, &s, MU_MOON);
-        assert!((battin - direct).norm() <= direct.norm() * 1e-9);
+        assert_relative_eq!(battin, direct, max_relative = 1e-9);
     }
 }

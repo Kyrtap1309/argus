@@ -61,28 +61,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo xtask check-deps
 
+  # Every OS runs the whole suite with the downloaded data, so the data-backed
+  # tests (ANISE, frames, propagation) cannot skip silently. Ubuntu also
+  # measures coverage and runs the quick performance gate.
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --workspace --locked
-
-  # Tests that need the downloaded data, and the quick performance gate. The
-  # cross-OS `test` job runs without data; those tests skip there.
-  data-tests:
-    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     env:
       ARGUS_DATA_DIR: ${{ github.workspace }}/data
+      ARGUS_REQUIRE_DATA: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,26 +83,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
+          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # A daily key: a day's first run fetches a fresh Earth-orientation
-      # snapshot and saves it; later runs that day hit the cache.
+      # snapshot and saves it; later runs that day hit the cache. Library
+      # tests use the pinned kernel; the CLI runs on the fresh snapshot.
       - id: day
         run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.ARGUS_DATA_DIR }}
-          key: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-${{ steps.day.outputs.day }}
-          restore-keys: data-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-
+          key: data-${{ runner.os }}-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-${{ steps.day.outputs.day }}
+          restore-keys: data-${{ runner.os }}-${{ hashFiles('crates/argus-io/data-manifest.toml') }}-
       - run: cargo build -p argus-cli --locked
       - run: target/debug/argus data fetch pinned
       # On a cache hit the snapshot may be under 24 h old; the fetch then
       # reports it as up to date.
       - run: target/debug/argus data fetch earth-orientation
       - run: target/debug/argus data verify
-      - run: cargo test --workspace --locked
-        env:
-          ARGUS_REQUIRE_DATA: "1"
-      - run: cargo xtask bench-gate --quick --threads 4
+      - if: runner.os != 'Linux'
+        run: cargo test --workspace --locked
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov
+      # llvm-cov runs the unit and integration tests; doctests separately.
+      - if: runner.os == 'Linux'
+        run: cargo llvm-cov --workspace --locked --summary-only
+      - if: runner.os == 'Linux'
+        run: cargo test --workspace --locked --doc
+      - if: runner.os == 'Linux'
+        run: cargo xtask bench-gate --quick --threads 4
 
   msrv:
     runs-on: ubuntu-latest

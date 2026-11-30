@@ -3,8 +3,9 @@
 The M1a astrodynamics is checked against published reference values and
 analytic results. Every row below is an automated test in
 `crates/argus-astro/tests/`; the result column is the value the test prints,
-measured on 2026-11-29 with the pinned data (`de440s.bsp`, `pck11.pca`) and
-the NAIF Earth-orientation kernel `earth_latest_high_prec.bpc` of that date.
+measured with the pinned data: `de440s.bsp`, `pck11.pca` and the
+Earth-orientation kernel `earth_000101_270224_261128.bpc` (NAIF's
+`earth_latest_high_prec.bpc` as of 2026-11-29).
 
 | Case | Reference | Tolerance | Result |
 |---|---|---|---|

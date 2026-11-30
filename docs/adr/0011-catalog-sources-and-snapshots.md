@@ -41,3 +41,7 @@ update with HTTP 403 and firewalls clients after repeated errors.
   uses the same dated-snapshot mechanism as the catalog; its hash is recorded
   in `run.json`. Only `de440s.bsp` and `pck11.pca` are pinned in the
   manifest. Amended in place: not yet released.
+- 2026-11-30: tests need results that do not drift, so the manifest also
+  pins one copy of the Earth orientation file, `earth_000101_270224_261128.bpc`
+  as served on 2026-11-29, hosted as a release asset of this repository
+  because NAIF does not keep it. Runs still use the latest snapshot.

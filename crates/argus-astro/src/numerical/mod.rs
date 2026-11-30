@@ -47,13 +47,16 @@ impl EnvTable {
     pub fn sample(env: &Environment, t0: Epoch, t1: Epoch) -> Result<Self, AstroError> {
         let (start, end) = if t1 < t0 { (t1, t0) } else { (t0, t1) };
         let intervals = ((end - start).to_seconds() / TABLE_STEP_S).ceil();
-        // `intervals` is a small non-negative whole number.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "`intervals` is a small non-negative whole number"
+        )]
         let count = intervals as usize + 1;
         let mut samples = Vec::with_capacity(count);
         let mut last = start;
         for k in 0..count {
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "sample counts are small")]
             let epoch = start + TABLE_STEP_S * k as f64;
             samples.push(EnvSample {
                 pole: env.earth_pole_gcrf(epoch)?,
@@ -109,14 +112,22 @@ impl EnvTable {
         if last == 0 {
             return self.samples[0];
         }
-        // Sample counts are far below 2^53.
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sample counts are far below 2^53"
+        )]
         let last_f = last as f64;
         let position = (t_s / TABLE_STEP_S).clamp(0.0, last_f);
-        // `position` is clamped to [0, last].
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "`position` is clamped to [0, last]"
+        )]
         let i = (position.floor() as usize).min(last - 1);
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sample counts are far below 2^53"
+        )]
         let weight = position - i as f64;
         let (before, after) = (&self.samples[i], &self.samples[i + 1]);
         EnvSample {

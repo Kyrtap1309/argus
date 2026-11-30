@@ -14,7 +14,6 @@ const LAG_COS: f64 = 0.866_025_403_784_438_6;
 
 /// Table 3.8: altitude (km), minimum and maximum density (kg/m³), for mean
 /// solar activity.
-#[allow(clippy::unreadable_literal)] // reference values, copied verbatim
 const TABLE: [(f64, f64, f64); 50] = [
     (100.0, 4.974e-07, 4.974e-07),
     (120.0, 2.490e-08, 2.490e-08),
@@ -139,14 +138,18 @@ static LOG_RATIOS: LazyLock<[(f64, f64); TABLE.len() - 1]> = LazyLock::new(|| {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_relative_eq;
+
     use super::*;
 
     #[test]
     fn interpolation_hits_rows_and_stays_between_them() {
         let (lo, hi) = table_densities(400.0);
-        assert!((lo - 2.249e-12).abs() < 1e-24 && (hi - 7.492e-12).abs() < 1e-24);
+        assert_relative_eq!(lo, 2.249e-12, max_relative = 1e-12);
+        assert_relative_eq!(hi, 7.492e-12, max_relative = 1e-12);
         let (lo, hi) = table_densities(1000.0);
-        assert!((lo - 1.150e-15).abs() < 1e-27 && (hi - 1.810e-14).abs() < 1e-26);
+        assert_relative_eq!(lo, 1.150e-15, max_relative = 1e-12);
+        assert_relative_eq!(hi, 1.810e-14, max_relative = 1e-12);
         let (lo, _) = table_densities(410.0);
         assert!(lo < 2.249e-12 && lo > 1.558e-12);
     }

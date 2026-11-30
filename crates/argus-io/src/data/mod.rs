@@ -18,6 +18,8 @@ mod verify;
 use std::path::PathBuf;
 
 pub use credentials::SpaceTrackCredentials;
+#[cfg(feature = "test-support")]
+pub(crate) use dir::pinned;
 pub use dir::{DataFiles, locate, resolve_dir, resolve_dir_with};
 pub use fetch::{
     CELESTRAK_URLS, EARTH_ORIENTATION_URL, FetchError, FetchLog, SPACETRACK_LOGIN_URL,

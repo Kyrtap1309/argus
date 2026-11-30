@@ -22,7 +22,10 @@ fn is_hex64(s: &str) -> bool {
 fn bundled_manifest_lists_pinned_files() {
     let manifest = Manifest::bundled();
     let names: Vec<&str> = manifest.files.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["de440s.bsp", "pck11.pca"]);
+    assert_eq!(
+        names,
+        ["de440s.bsp", "pck11.pca", "earth_000101_270224_261128.bpc"]
+    );
     for file in &manifest.files {
         assert!(is_hex64(&file.sha256), "{}: {}", file.name, file.sha256);
         assert!(file.url.starts_with("https://"), "{}", file.url);
@@ -192,6 +195,9 @@ fn verify_reports_missing_and_corrupt() {
             },
             FileStatus::Missing {
                 name: "pck11.pca".to_owned()
+            },
+            FileStatus::Missing {
+                name: "earth_000101_270224_261128.bpc".to_owned()
             },
             FileStatus::NoSnapshot {
                 kind: SnapshotKind::EarthOrientation
