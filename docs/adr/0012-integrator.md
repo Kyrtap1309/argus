@@ -49,3 +49,15 @@ its own solout, which recovers the two affected coefficients from the
 crate's interpolant and corrects it (error 6.2e-9 on the same oscillator).
 This workaround is confined to `numerical/integrator.rs` and should be
 removed once the crate is fixed.
+
+## Amendments
+
+- 2026-11-30: the dense-output bug is fixed upstream in
+  [PR #115](https://github.com/Ryan-D-Gast/differential-equations/pull/115)
+  ([issue #114](https://github.com/Ryan-D-Gast/differential-equations/issues/114)).
+  Until a release carries it, `[patch.crates-io]` takes the crate from that
+  commit in a fork, and the coefficient recovery above is gone. The solout
+  stays, because the crate's `t_eval` output panics on an interpolation
+  error and can drop the final time. Dense-output error on the oscillator:
+  6.2e-9 (step points 5.0e-9). Once the fix is released, drop the patch and
+  require that version.

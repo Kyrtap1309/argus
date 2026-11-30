@@ -158,21 +158,10 @@ fn check_output_times(t0: f64, t_out: &[f64]) -> Result<(), AstroError> {
     }
 }
 
-/// Fractions of a step at which the solver's interpolant is sampled to
-/// recover the coefficients it evaluates wrongly (see [`DenseOutput`]).
-const PROBES: [f64; 3] = [0.1, 0.25, 0.4];
-
 /// Collects the states at the requested times from DOP853's dense output.
 ///
-/// `differential-equations` 0.7.0 evaluates Hairer's `contd8` polynomial
-/// with `s` and `1 − s` swapped inside its correction part (`conpar`), so
-/// its interpolant is `y_bug(s) = y(s) − u²(2s − 1)(c₅ + u c₇)` with
-/// `u = s(1 − s)` and `c₅`, `c₇` the sixth and eighth dense-output
-/// coefficients. The error is about 1000 times the step error (ADR 0012).
-/// The coefficients are
-/// private, so this recovers them from the odd part of `y_bug` about
-/// `s = ½`, which is `(2s − 1)·u/2·(c₃ − c₅u − c₇u²)` beyond the linear
-/// term, sampled at three probe pairs, and adds the missing term back.
+/// The crate's own `t_eval` output panics if interpolation fails and drops
+/// the last time when the final step stops a rounding error short of it.
 struct DenseOutput<'a> {
     t_out: &'a [f64],
     next: usize,
@@ -196,36 +185,25 @@ impl Solout<f64, Vector6<f64>> for DenseOutput<'_> {
         t_curr: f64,
         t_prev: f64,
         y_curr: &Vector6<f64>,
-        y_prev: &Vector6<f64>,
+        _y_prev: &Vector6<f64>,
         interpolator: &mut I,
         solution: &mut Solution<f64, Vector6<f64>>,
     ) -> ControlFlag<f64, Vector6<f64>>
     where
         I: Interpolation<f64, Vector6<f64>> + ?Sized,
     {
-        let h = t_curr - t_prev;
-        // The last step may stop a rounding error short of the final time.
         let at_curr = 16.0 * f64::EPSILON * t_curr.abs().max(1.0);
-        let mut correction: Option<(Vector6<f64>, Vector6<f64>)> = None;
         while let Some(&t) = self.t_out.get(self.next) {
             if (t - t_curr).abs() <= at_curr {
                 solution.push(t, *y_curr);
             } else if t > t_prev && t < t_curr {
-                let coefficients = match correction {
-                    Some(c) => c,
-                    None => match recover_c5_c7(t_prev, h, y_prev, y_curr, interpolator) {
-                        Ok(c) => *correction.insert(c),
-                        Err(message) => return self.fail(message),
-                    },
-                };
-                let y_bug = match interpolator.interpolate(t) {
-                    Ok(y) => y,
-                    Err(e) => return self.fail(format!("dense output at t = {t} s: {e}")),
-                };
-                let s = (t - t_prev) / h;
-                let u = s * (1.0 - s);
-                let (c5, c7) = coefficients;
-                solution.push(t, y_bug + u * u * (2.0 * s - 1.0) * (c5 + u * c7));
+                match interpolator.interpolate(t) {
+                    Ok(y) => solution.push(t, y),
+                    Err(e) => {
+                        self.failure = Some(format!("dense output at t = {t} s: {e}"));
+                        return ControlFlag::Terminate;
+                    }
+                }
             } else {
                 break;
             }
@@ -235,60 +213,9 @@ impl Solout<f64, Vector6<f64>> for DenseOutput<'_> {
     }
 }
 
-impl DenseOutput<'_> {
-    /// Records why output stops and stops the integration.
-    fn fail(&mut self, message: String) -> ControlFlag<f64, Vector6<f64>> {
-        self.failure = Some(message);
-        ControlFlag::Terminate
-    }
-}
-
-/// Recovers `c₅` and `c₇` of the step `[t_prev, t_prev + h]` from the
-/// solver's interpolant.
-///
-/// # Errors
-///
-/// The solver's message if it refuses a probe time.
-fn recover_c5_c7<I>(
-    t_prev: f64,
-    h: f64,
-    y_prev: &Vector6<f64>,
-    y_curr: &Vector6<f64>,
-    interpolator: &mut I,
-) -> Result<(Vector6<f64>, Vector6<f64>), String>
-where
-    I: Interpolation<f64, Vector6<f64>> + ?Sized,
-{
-    let c1 = y_curr - y_prev;
-    // q(u) = c₃ − c₅u − c₇u² at each probe.
-    let mut u = [0.0; 3];
-    let mut q = [Vector6::zeros(); 3];
-    for (k, s) in PROBES.into_iter().enumerate() {
-        let w = 2.0 * s - 1.0;
-        u[k] = s * (1.0 - s);
-        let probe = |t: f64| format!("dense-output probe at t = {t} s");
-        let (t_ahead, t_behind) = (t_prev + s * h, t_prev + (1.0 - s) * h);
-        let ahead = interpolator
-            .interpolate(t_ahead)
-            .map_err(|e| format!("{}: {e}", probe(t_ahead)))?;
-        let behind = interpolator
-            .interpolate(t_behind)
-            .map_err(|e| format!("{}: {e}", probe(t_behind)))?;
-        q[k] = (ahead - behind - w * c1) / (w * u[k]);
-    }
-    // Divided differences of q over u: the second is −c₇, and the first,
-    // less −c₇ (u₀ + u₁), is −c₅.
-    let d01 = (q[1] - q[0]) / (u[1] - u[0]);
-    let d12 = (q[2] - q[1]) / (u[2] - u[1]);
-    let c7 = -(d12 - d01) / (u[2] - u[0]);
-    let c5 = -(d01 + c7 * (u[0] + u[1]));
-    Ok((c5, c7))
-}
-
 #[cfg(test)]
 mod tests {
     use differential_equations::error::Error;
-    use differential_equations::prelude::IVP;
 
     use super::*;
 
@@ -313,10 +240,7 @@ mod tests {
         let flag = output.solout(1.0, 0.0, &y, &y, &mut Refusing, &mut Solution::new());
         assert!(matches!(flag, ControlFlag::Terminate));
         let message = output.failure.unwrap();
-        assert!(
-            message.contains("dense-output probe at t = 0.1 s"),
-            "{message}"
-        );
+        assert!(message.contains("dense output at t = 0.5 s"), "{message}");
         assert!(message.contains("Interpolation error"), "{message}");
     }
 
@@ -355,18 +279,8 @@ mod tests {
     fn dense_output_is_as_accurate_as_the_steps() {
         let t_out: Vec<f64> = (1..=400).map(|k| 0.1 * f64::from(k) + 0.0123).collect();
         let integrator = Dop853::default();
-        let (ours, _) = integrator
+        let (dense, _) = integrator
             .solve(&oscillator, 0.0, exact(0.0), &t_out, None)
-            .unwrap();
-
-        // The crate's own `t_eval` output, for comparison.
-        let method = ExplicitRungeKutta::dop853()
-            .rtol(integrator.rtol)
-            .atol(integrator.atol);
-        let theirs = IVP::ode(&Closure(&oscillator), 0.0, t_out[399], exact(0.0))
-            .t_eval(&t_out)
-            .method(method)
-            .solve()
             .unwrap();
 
         // The global error at a step point, where no interpolation happens.
@@ -376,19 +290,11 @@ mod tests {
             .0;
         let step_error = max_error(&end, &t_out[399..]);
 
-        let ours_error = max_error(&ours, &t_out);
-        let theirs_error = max_error(&theirs.y, &t_out);
-        println!(
-            "dense output error: corrected {ours_error:.2e}, crate {theirs_error:.2e}, \
-             step point {step_error:.2e}"
-        );
+        let dense_error = max_error(&dense, &t_out);
+        println!("dense output error {dense_error:.2e}, step point {step_error:.2e}");
         assert!(
-            ours_error <= 2.0 * step_error,
-            "corrected error {ours_error}"
-        );
-        assert!(
-            ours_error * 10.0 < theirs_error,
-            "the crate's interpolant was fixed"
+            dense_error <= 2.0 * step_error,
+            "dense output error {dense_error}"
         );
     }
 }

@@ -681,8 +681,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 [[package]]
 name = "differential-equations"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86fe8ca0920655c3e1add6f0f4365cf549266b6cae435a9ae6b0c33c77158e30"
+source = "git+https://github.com/Kyrtap1309/differential-equations?rev=f912013e22b6c783373ba938f7192068daf87b34#f912013e22b6c783373ba938f7192068daf87b34"
 dependencies = [
  "differential-equations-derive",
  "nalgebra",
@@ -692,8 +691,7 @@ dependencies = [
 [[package]]
 name = "differential-equations-derive"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e108afdd2ae6f865985813985041c1892e55994f5b79fc4def2dd8c6a4d417b"
+source = "git+https://github.com/Kyrtap1309/differential-equations?rev=f912013e22b6c783373ba938f7192068daf87b34#f912013e22b6c783373ba938f7192068daf87b34"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1879,9 +1877,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",

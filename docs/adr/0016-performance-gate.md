@@ -47,8 +47,8 @@ Measured run:
 
 | threads | objects | rejected | samples | visible | wall (s) |
 |--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 35 | 1044023184 | 522134969 | 41.6 |
-| 20 | 40000 | 35 | 1044023184 | 522134969 | 28.5 |
+| 8 | 40000 | 35 | 1044023184 | 522134969 | 39.8 |
+| 20 | 40000 | 35 | 1044023184 | 522134969 | 27.4 |
 
 In the table:
 
@@ -98,3 +98,6 @@ the measured times. The M1b plan decides which to follow.
   started from the previous window's step size; drag is now zero above
   1000 km and objects below 100 km are rejected. 79.2 s → 41.6 s on 8
   threads, 64.6 s → 28.5 s on 20.
+- 2026-11-30: re-run with the patched integrator (ADR 0012), which no
+  longer re-evaluates the interpolant to correct it. Same counts; 41.6 s →
+  39.8 s on 8 threads, 28.5 s → 27.4 s on 20.
