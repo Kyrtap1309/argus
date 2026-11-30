@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 argus-astro = { path = "../crates/argus-astro" }
 argus-core = { path = "../crates/argus-core" }
+argus-engine = { path = "../crates/argus-engine" }
 argus-io = { path = "../crates/argus-io" }
 argus-sensors = { path = "../crates/argus-sensors" }
 cargo_metadata.workspace = true

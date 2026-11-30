@@ -173,6 +173,15 @@ dependencies = [
 [[package]]
 name = "argus-engine"
 version = "0.1.0"
+dependencies = [
+ "argus-astro",
+ "argus-core",
+ "argus-io",
+ "argus-sensors",
+ "rayon",
+ "sgp4",
+ "thiserror",
+]
 
 [[package]]
 name = "argus-gui"
@@ -2596,6 +2605,7 @@ version = "0.1.0"
 dependencies = [
  "argus-astro",
  "argus-core",
+ "argus-engine",
  "argus-io",
  "argus-sensors",
  "assert_cmd",

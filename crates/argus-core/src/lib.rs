@@ -8,6 +8,8 @@ pub mod id;
 pub mod orbit_class;
 pub mod pass;
 pub mod position;
+pub mod run;
+pub mod scenario;
 pub mod sensor;
 pub mod state;
 pub mod units;

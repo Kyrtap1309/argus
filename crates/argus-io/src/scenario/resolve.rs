@@ -83,7 +83,7 @@ pub(super) fn resolve(
         sha256: String::new(),
     };
     // `start` has been checked to fit a file time.
-    scenario.sha256 = scenario.canonical_sha256().map_err(|err| {
+    scenario.sha256 = super::canonical_sha256(&scenario).map_err(|err| {
         ScenarioError::at(
             Kind::Start,
             err.to_string(),

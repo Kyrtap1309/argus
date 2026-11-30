@@ -18,70 +18,85 @@ use std::io;
 use std::path::Path;
 
 use argus_core::Epoch;
-use argus_core::id::NoradId;
-use argus_core::orbit_class::OrbitClass;
-use argus_core::sensor::SensorId;
-use argus_core::units::{Deg, Km, Seconds};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub(crate) use argus_core::scenario::defaults;
+pub use argus_core::scenario::{
+    CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineSettings, PopulationFilter, Scenario, SensorKind,
+    SensorSpec, TruthModel,
+};
 pub use error::{ScenarioError, ScenarioErrorKind};
 
 /// The only supported `schema_version`.
 pub const SCHEMA_VERSION: i64 = 1;
 
-/// A resolved scenario: includes applied, defaults filled in, values checked.
+/// The SHA-256 of `scenario`'s canonical JSON (all fields but `sha256`,
+/// sensors sorted by id), lowercase hex. A scenario built in code sets its
+/// `sha256` to this.
 ///
-/// It serialises to JSON in the canonical form its hash is taken over, plus
-/// the hash. Deserialising checks the hash.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "wire::Scenario")]
-pub struct Scenario {
-    /// The scenario name.
-    pub name: String,
-    /// The seed of every random choice in a run.
-    pub seed: u64,
-    /// The start of the simulated period.
-    pub start: Epoch,
-    /// The length of the simulated period, positive.
-    pub duration: Seconds,
-    /// The catalog the population comes from.
-    pub catalog: CatalogRef,
-    /// Which catalog objects are simulated.
-    pub population: PopulationFilter,
-    /// How the true orbits are propagated.
-    pub truth: TruthModel,
-    /// Tuning of the engine; it changes output bytes, so it is hashed.
-    pub engine: EngineSettings,
-    /// The sensors, sorted by id; a sensor's index is its position here.
-    pub sensors: Vec<SensorSpec>,
-    /// The SHA-256 of the canonical JSON of all the fields above, lowercase
-    /// hex.
-    pub sha256: String,
+/// # Errors
+///
+/// If the start time is out of the range of a file time (`i64` TAI
+/// nanoseconds since J1900, about 1608 to 2192).
+pub fn canonical_sha256(scenario: &Scenario) -> Result<String, StartOutOfRange> {
+    let wire = wire::Scenario::from_scenario(scenario, false)?;
+    // Plain structs of numbers and strings always serialise.
+    let bytes = serde_json::to_vec(&wire).unwrap_or_default();
+    Ok(crate::data::sha256_bytes(&bytes))
 }
 
-impl Scenario {
-    /// The SHA-256 of this scenario's canonical JSON (all fields but
-    /// `sha256`, sensors sorted by id), lowercase hex. A scenario built in
-    /// code sets `sha256` to this.
-    ///
-    /// # Errors
-    ///
-    /// If the start time is out of the range of a file time (`i64` TAI
-    /// nanoseconds since J1900, about 1608 to 2192).
-    pub fn canonical_sha256(&self) -> Result<String, StartOutOfRange> {
-        let wire = wire::Scenario::from_scenario(self, false)?;
-        // Plain structs of numbers and strings always serialise.
-        let bytes = serde_json::to_vec(&wire).unwrap_or_default();
-        Ok(crate::data::sha256_bytes(&bytes))
-    }
+/// Serialises `scenario` in its JSON form: the canonical form its hash is
+/// taken over, plus the hash. With [`deserialize`] it makes this module
+/// usable as `#[serde(with = "argus_io::scenario")]` on a [`Scenario`]
+/// field.
+///
+/// # Errors
+///
+/// If the start time is out of the range of a file time, or `serializer`
+/// fails.
+pub fn serialize<S: Serializer>(scenario: &Scenario, serializer: S) -> Result<S::Ok, S::Error> {
+    wire::Scenario::from_scenario(scenario, true)
+        .map_err(serde::ser::Error::custom)?
+        .serialize(serializer)
 }
 
-impl Serialize for Scenario {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        wire::Scenario::from_scenario(self, true)
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer)
-    }
+/// Deserialises a scenario written by [`serialize`], checking its hash when
+/// it has one.
+///
+/// # Errors
+///
+/// If the input is not a scenario's JSON form or the hash does not match
+/// the contents.
+pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Scenario, D::Error> {
+    wire::Scenario::deserialize(deserializer)?
+        .into_scenario()
+        .map_err(serde::de::Error::custom)
+}
+
+/// `scenario` as pretty-printed JSON ([`serialize`]).
+///
+/// # Errors
+///
+/// If the start time is out of the range of a file time.
+pub fn to_json(scenario: &Scenario) -> Result<String, serde_json::Error> {
+    let mut out = Vec::new();
+    serialize(
+        scenario,
+        &mut serde_json::Serializer::with_formatter(
+            &mut out,
+            serde_json::ser::PrettyFormatter::new(),
+        ),
+    )?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The scenario in `json` ([`deserialize`]).
+///
+/// # Errors
+///
+/// If `json` is not a scenario's JSON form or its hash does not match.
+pub fn from_json(json: &str) -> Result<Scenario, serde_json::Error> {
+    deserialize(&mut serde_json::Deserializer::from_str(json))
 }
 
 /// A start time that does not fit a file time: `i64` TAI nanoseconds since
@@ -94,128 +109,6 @@ pub struct StartOutOfRange(pub Epoch);
 pub(crate) fn tai_ns(epoch: Epoch) -> Result<i64, StartOutOfRange> {
     i64::try_from(epoch.to_tai_duration().total_nanoseconds()).map_err(|_| StartOutOfRange(epoch))
 }
-
-/// The catalog a scenario draws its population from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CatalogRef {
-    /// The bundled ~100-object sample (`snapshot = "sample"`).
-    Sample,
-    /// A snapshot file in the data directory.
-    Snapshot {
-        /// The file name.
-        file: String,
-        /// Its expected SHA-256, lowercase hex, verified when given.
-        sha256: Option<String>,
-    },
-}
-
-/// Which catalog objects a run simulates. `None` means no restriction.
-///
-/// A loaded scenario has its lists sorted and free of repeats.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PopulationFilter {
-    /// Only objects of these orbit classes.
-    pub classes: Option<Vec<OrbitClass>>,
-    /// Only these objects.
-    pub norad: Option<Vec<NoradId>>,
-    /// At most this many objects, after the other filters.
-    pub limit: Option<usize>,
-}
-
-/// How the true orbits are propagated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TruthModel {
-    /// Numerical integration of the force model.
-    Numerical,
-    /// SGP4 from the catalog elements.
-    Sgp4,
-}
-
-/// Engine tuning from the `[engine]` table (ADR 0013).
-///
-/// The defaults equal `argus_astro`'s `EngineConfig::default()`; io cannot
-/// depend on astro, so the engine maps these and a test there pins them
-/// equal.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EngineSettings {
-    /// The length of an engine window.
-    pub window: Seconds,
-    /// The sample step for objects above 11.25 rev/day.
-    pub step_leo: Seconds,
-    /// The sample step between the LEO and GEO bands.
-    pub step_meo: Seconds,
-    /// The sample step for objects at or below 1.1 rev/day.
-    pub step_geo: Seconds,
-    /// Whether passes get a peak search for the maximum elevation.
-    pub peak_search: bool,
-}
-
-/// The defaults of [`EngineSettings`], as durations for exact arithmetic.
-pub(crate) mod defaults {
-    use std::time::Duration;
-
-    pub(crate) const WINDOW: Duration = Duration::from_secs(3600);
-    pub(crate) const STEP_LEO: Duration = Duration::from_secs(40);
-    pub(crate) const STEP_MEO: Duration = Duration::from_secs(120);
-    pub(crate) const STEP_GEO: Duration = Duration::from_secs(600);
-    pub(crate) const PEAK_SEARCH: bool = true;
-}
-
-impl Default for EngineSettings {
-    fn default() -> Self {
-        Self {
-            window: Seconds(defaults::WINDOW.as_secs_f64()),
-            step_leo: Seconds(defaults::STEP_LEO.as_secs_f64()),
-            step_meo: Seconds(defaults::STEP_MEO.as_secs_f64()),
-            step_geo: Seconds(defaults::STEP_GEO.as_secs_f64()),
-            peak_search: defaults::PEAK_SEARCH,
-        }
-    }
-}
-
-/// The kind of a sensor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SensorKind {
-    /// A radar: sees day and night.
-    Radar,
-    /// An optical telescope: needs a dark site and a sunlit target.
-    Optical,
-}
-
-/// A sensor as the scenario describes it. Physical limits beyond the
-/// site coordinates are checked by the sensor constructors.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SensorSpec {
-    /// The unique id.
-    pub id: SensorId,
-    /// Radar or optical.
-    pub kind: SensorKind,
-    /// Geodetic latitude, within ±90°.
-    pub latitude: Deg,
-    /// Longitude east, within −180° to 360°.
-    pub longitude: Deg,
-    /// Height above the ellipsoid.
-    pub altitude: Km,
-    /// The elevation mask.
-    pub min_elevation: Deg,
-    /// The maximum range, if limited.
-    pub max_range: Option<Km>,
-    /// An azimuth sector (from, to), clockwise.
-    pub azimuth: Option<(Deg, Deg)>,
-    /// An elevation band (low, high).
-    pub elevation: Option<(Deg, Deg)>,
-    /// The highest Sun elevation at which an optical sensor observes; `Some`
-    /// for every optical sensor (default −12°) and `None` for radars.
-    pub sun_elevation_max: Option<Deg>,
-    /// Attribution of the sensor's parameters.
-    pub source: Option<String>,
-}
-
-/// The Sun elevation limit of an optical sensor that does not give one.
-pub const DEFAULT_SUN_ELEVATION_MAX: Deg = Deg(-12.0);
 
 /// Reads the scenario at `path` and the network files it includes.
 ///
@@ -256,10 +149,91 @@ mod wire {
     use argus_core::{Duration, Epoch};
     use serde::{Deserialize, Serialize};
 
-    use super::{
-        CatalogRef, EngineSettings, PopulationFilter, SensorKind, StartOutOfRange, TruthModel,
-        tai_ns,
-    };
+    use super::{EngineSettings, PopulationFilter, StartOutOfRange, tai_ns};
+
+    /// [`super::CatalogRef`] in JSON.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum CatalogRef {
+        Sample,
+        Snapshot {
+            file: String,
+            sha256: Option<String>,
+        },
+    }
+
+    impl From<&super::CatalogRef> for CatalogRef {
+        fn from(c: &super::CatalogRef) -> Self {
+            match c {
+                super::CatalogRef::Sample => Self::Sample,
+                super::CatalogRef::Snapshot { file, sha256 } => Self::Snapshot {
+                    file: file.clone(),
+                    sha256: sha256.clone(),
+                },
+            }
+        }
+    }
+
+    impl From<CatalogRef> for super::CatalogRef {
+        fn from(c: CatalogRef) -> Self {
+            match c {
+                CatalogRef::Sample => Self::Sample,
+                CatalogRef::Snapshot { file, sha256 } => Self::Snapshot { file, sha256 },
+            }
+        }
+    }
+
+    /// [`super::TruthModel`] in JSON.
+    #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    enum TruthModel {
+        Numerical,
+        Sgp4,
+    }
+
+    impl From<super::TruthModel> for TruthModel {
+        fn from(t: super::TruthModel) -> Self {
+            match t {
+                super::TruthModel::Numerical => Self::Numerical,
+                super::TruthModel::Sgp4 => Self::Sgp4,
+            }
+        }
+    }
+
+    impl From<TruthModel> for super::TruthModel {
+        fn from(t: TruthModel) -> Self {
+            match t {
+                TruthModel::Numerical => Self::Numerical,
+                TruthModel::Sgp4 => Self::Sgp4,
+            }
+        }
+    }
+
+    /// [`super::SensorKind`] in JSON.
+    #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    enum SensorKind {
+        Radar,
+        Optical,
+    }
+
+    impl From<super::SensorKind> for SensorKind {
+        fn from(k: super::SensorKind) -> Self {
+            match k {
+                super::SensorKind::Radar => Self::Radar,
+                super::SensorKind::Optical => Self::Optical,
+            }
+        }
+    }
+
+    impl From<SensorKind> for super::SensorKind {
+        fn from(k: SensorKind) -> Self {
+            match k {
+                SensorKind::Radar => Self::Radar,
+                SensorKind::Optical => Self::Optical,
+            }
+        }
+    }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -324,7 +298,7 @@ mod wire {
                 .iter()
                 .map(|sensor| Sensor {
                     id: sensor.id.0.clone(),
-                    kind: sensor.kind,
+                    kind: sensor.kind.into(),
                     latitude_deg: sensor.latitude.0,
                     longitude_deg: sensor.longitude.0,
                     altitude_km: sensor.altitude.0,
@@ -342,7 +316,7 @@ mod wire {
                 seed: s.seed,
                 start_tai_ns: tai_ns(s.start)?,
                 duration_s: s.duration.0,
-                catalog: s.catalog.clone(),
+                catalog: (&s.catalog).into(),
                 population: Population {
                     classes: s.population.classes.as_ref().map(|classes| {
                         let mut classes = classes.clone();
@@ -358,7 +332,7 @@ mod wire {
                     }),
                     limit: s.population.limit,
                 },
-                truth: s.truth,
+                truth: s.truth.into(),
                 engine: Engine {
                     window_s: s.engine.window.0,
                     step_leo_s: s.engine.step_leo.0,
@@ -372,10 +346,11 @@ mod wire {
         }
     }
 
-    impl TryFrom<Scenario> for super::Scenario {
-        type Error = String;
-
-        fn try_from(w: Scenario) -> Result<Self, Self::Error> {
+    impl Scenario {
+        /// The scenario `self` describes, with its hash checked if it has
+        /// one.
+        pub(super) fn into_scenario(self) -> Result<super::Scenario, String> {
+            let w = self;
             let classes = w
                 .population
                 .classes
@@ -392,7 +367,7 @@ mod wire {
                 .into_iter()
                 .map(|s| super::SensorSpec {
                     id: SensorId(s.id),
-                    kind: s.kind,
+                    kind: s.kind.into(),
                     latitude: Deg(s.latitude_deg),
                     longitude: Deg(s.longitude_deg),
                     altitude: Km(s.altitude_km),
@@ -411,7 +386,7 @@ mod wire {
                     w.start_tai_ns,
                 ))),
                 duration: Seconds(w.duration_s),
-                catalog: w.catalog,
+                catalog: w.catalog.into(),
                 population: PopulationFilter {
                     classes,
                     norad: w
@@ -420,7 +395,7 @@ mod wire {
                         .map(|ids| ids.into_iter().map(NoradId).collect()),
                     limit: w.population.limit,
                 },
-                truth: w.truth,
+                truth: w.truth.into(),
                 engine: EngineSettings {
                     window: Seconds(w.engine.window_s),
                     step_leo: Seconds(w.engine.step_leo_s),
@@ -432,7 +407,7 @@ mod wire {
                 sha256: String::new(),
             };
             scenario.sensors.sort_by(|a, b| a.id.cmp(&b.id));
-            let computed = scenario.canonical_sha256().map_err(|err| err.to_string())?;
+            let computed = super::canonical_sha256(&scenario).map_err(|err| err.to_string())?;
             match w.sha256 {
                 Some(stored) if stored != computed => Err(format!(
                     "scenario sha256 {stored} does not match its contents ({computed})"

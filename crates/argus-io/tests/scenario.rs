@@ -45,7 +45,7 @@ fn minimal_scenario_parses() {
         scenario.engine,
         EngineSettings {
             window: Seconds(3600.0),
-            step_leo: Seconds(40.0),
+            step_leo: Seconds(20.0),
             step_meo: Seconds(120.0),
             step_geo: Seconds(600.0),
             peak_search: true,
@@ -64,7 +64,10 @@ fn minimal_scenario_parses() {
     assert_eq!(solo.sun_elevation_max, None);
     assert_eq!(solo.source, None);
     assert_eq!(scenario.sha256.len(), 64);
-    assert_eq!(scenario.sha256, scenario.canonical_sha256().unwrap());
+    assert_eq!(
+        scenario.sha256,
+        scenario::canonical_sha256(&scenario).unwrap()
+    );
 }
 
 #[test]
@@ -141,14 +144,14 @@ fn hash_ignores_formatting() {
     // Any change of a value changes the hash.
     let mut changed = mixed.clone();
     changed.seed += 1;
-    assert_ne!(changed.canonical_sha256().unwrap(), mixed.sha256);
+    assert_ne!(scenario::canonical_sha256(&changed).unwrap(), mixed.sha256);
 }
 
 #[test]
 fn scenario_round_trips_through_json() {
     let mixed = scenario::load(&fixture("mixed.toml")).unwrap();
-    let json = serde_json::to_string_pretty(&mixed).unwrap();
-    let back: scenario::Scenario = serde_json::from_str(&json).unwrap();
+    let json = scenario::to_json(&mixed).unwrap();
+    let back = scenario::from_json(&json).unwrap();
     assert_eq!(back, mixed);
 }
 

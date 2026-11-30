@@ -10,3 +10,14 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+argus-astro = { path = "../argus-astro" }
+argus-core = { path = "../argus-core" }
+argus-sensors = { path = "../argus-sensors" }
+sgp4.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+argus-io = { path = "../argus-io", features = ["test-support"] }
+rayon.workspace = true

@@ -161,7 +161,7 @@ fn rejected_elements_are_counted_not_fatal() {
 #[test]
 fn step_policy_by_mean_motion() {
     let steps = SampleSteps::default();
-    assert_eq!(steps.for_mean_motion(15.0), Seconds(40.0));
+    assert_eq!(steps.for_mean_motion(15.0), Seconds(20.0));
     assert_eq!(steps.for_mean_motion(2.0), Seconds(120.0));
     assert_eq!(steps.for_mean_motion(1.0027), Seconds(600.0));
     assert_eq!(steps.for_mean_motion(0.5), Seconds(600.0));
@@ -239,8 +239,8 @@ fn windows_chain_without_double_counting() {
     let second = advance(&env, &mut halves, t1).unwrap();
     let halves_end = halves.finish(t1);
 
-    // 70 LEO objects at 40 s, 14 MEO at 120 s and 16 GEO at 600 s.
-    assert_eq!(one.stats.samples, 70 * 90 + 14 * 30 + 16 * 6);
+    // 70 LEO objects at 20 s, 14 MEO at 120 s and 16 GEO at 600 s.
+    assert_eq!(one.stats.samples, 70 * 180 + 14 * 30 + 16 * 6);
     assert_eq!(
         first.stats.samples + second.stats.samples,
         one.stats.samples
@@ -336,4 +336,51 @@ fn window_before_the_epoch_is_an_error_and_leaves_population_unchanged() {
     assert_eq!(pop.epoch(), before.epoch());
     assert_eq!(pop.objects(), before.objects());
     assert_eq!(pop.rejected(), before.rejected());
+}
+
+#[test]
+fn sgp4_truth_samples_sgp4_in_gcrf() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let t1 = t0 + 3600.0;
+    let elements = sample_elements();
+    let mut pop = population(&env, t0);
+    let out = pop
+        .advance_sgp4(&env, t1, &sites(&env), &EngineConfig::default())
+        .unwrap();
+    assert!(out.stats.passes_closed > 0);
+    assert_eq!(out.stats.samples, 70 * 180 + 14 * 30 + 16 * 6);
+    // Every surviving object ends on its SGP4 state at t1, in GCRF.
+    let to_gcrf = env.teme_to_gcrf(t1).unwrap();
+    for object in pop.objects() {
+        let e = elements
+            .iter()
+            .find(|e| e.norad_id == object.norad.0)
+            .unwrap();
+        let teme = Sgp4::new(e).unwrap().state_at(t1).unwrap();
+        let expected = to_gcrf.matrix() * teme.position_km;
+        assert_eq!(object.state.epoch, t1);
+        assert!(
+            (object.state.position_km - expected).norm() < 1e-9,
+            "NORAD {}",
+            object.norad.0
+        );
+    }
+}
+
+#[test]
+fn sgp4_truth_needs_elements() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let objects = population(&env, t0).objects().to_vec();
+    let mut pop = Population::new(t0, objects).unwrap();
+    let err = pop
+        .advance_sgp4(&env, t0 + 3600.0, &sites(&env), &EngineConfig::default())
+        .unwrap_err();
+    assert!(matches!(err, AstroError::InvalidInput { .. }), "{err}");
+    assert_eq!(pop.epoch(), t0);
 }

@@ -15,7 +15,8 @@ at a given time.
 - Propagate all objects in lockstep over time windows (~1 h); compute
   visibility per window and keep only passes.
 - Sample visibility on a coarse step per regime (LEO 20 s, MEO 120 s, GEO
-  and above 600 s; LEO 40 s since the 2026-11-30 measurement amendment),
+  and above 600 s; LEO 40 s after the 2026-11-30 measurement amendment,
+  back to 20 s after the 2026-12-01 public-network amendment),
   configurable in the scenario, and refine boundaries by bisection to 1 s.
 - M1b adds a test that measures how many short LEO passes the 20 s step
   misses compared with a 1 s step, and records the result here.
@@ -32,6 +33,9 @@ at a given time.
   sensors. The peak search recovers only passes hidden by elevation;
   passes hidden by range, a sector or lighting (optical darkness) are
   not recovered, so such sensors can still lose short passes at 40 s.
+  The 2026-12-01 re-run with the public network confirms it: with
+  sectors and optical sensors, B misses 0.62 % at 40 s and 0.28 % at
+  20 s (at 20 s all at sectored radars and optical sensors).
 
 ## Amendments
 
@@ -111,3 +115,50 @@ at a given time.
     sensors and their lighting constraint); if configuration B (default
     steps, peak search) then misses more than 0.1 %, the LEO default
     reverts to 20 s.
+- 2026-12-01: public-network re-measurement (M1b Task 8).
+  - `cargo run --release -p xtask -- pass-loss --scenario
+    assets/scenarios/baseline.toml` takes its sensors from the scenario
+    through `argus_engine::build`, as a run builds them: the 12 sensors
+    of `assets/networks/public.toml` (nine radars, seven of them with
+    azimuth sectors, masks 3 to 20°, ranges 3 200 to 36 000 km; three
+    GEODSS optical sensors, mask 20°, Sun at most −6°). Population, start,
+    length and matching are as in the 2026-11-30 measurement: the first
+    1 000 LEO objects of the same snapshot (SHA-256 `50bc2afd…ca567`),
+    24 h from 2026-12-01T00:00 UTC, same machine, 20 rayon threads,
+    release build.
+  - With the 40 s LEO default:
+
+    | config | LEO/MEO/GEO step (s) | peak search | passes | missed | missed % |
+    |---|---|---|--:|--:|--:|
+    | A | 40/120/600 | off | 56 745 | 379 | 0.663 |
+    | B | 40/120/600 | on  | 56 770 | 354 | 0.619 |
+    | R | 1/1/1      | on  | 57 175 | – | – |
+
+    Of B's misses 219 peak within 1° of the sensor's mask, 49 come within
+    100 km of its range limit, 12 both, 74 neither. The shortest lasts
+    0 s (a single 1 s sample of R). No configuration produced a pass R
+    does not have.
+  - B misses more than 0.1 %, so, as the 2026-11-30 amendment required,
+    **the LEO default reverts to 20 s** (`SampleSteps::default()`,
+    `EngineSettings::default()`, spec §3.3 and §3.6). Re-run with it:
+
+    | config | LEO/MEO/GEO step (s) | peak search | passes | missed | missed % |
+    |---|---|---|--:|--:|--:|
+    | A | 20/120/600 | off | 56 983 | 170 | 0.297 |
+    | B | 20/120/600 | on  | 56 995 | 158 | 0.276 |
+    | R | 1/1/1      | on  | 57 175 | – | – |
+
+    B's misses: 128 near the mask, 20 near the range limit, 5 both, 5
+    neither; by sensor Eglin 36, Beale 28, Cavalier 21, Cape Cod 19,
+    Cobra Dane 18, Pituffik 13, Clear 3 and the GEODSS sites 6, 7 and 7.
+    The two radars without a sector (Fylingdales, Space Fence) miss none,
+    as the radars of the 2026-11-30 measurement did. Wall times (under
+    0.3 s for A and B, 1.4 s for R) are too short to compare.
+  - 20 s does not reach the 0.1 % target either. The misses are short
+    passes bounded by a sector edge, the range limit or darkness, which
+    the peak search does not look for: it only finds hidden elevation
+    maxima. Going from 40 s to 20 s cut them by more than half; smaller
+    steps were not measured. Recovering them needs a search on those
+    boundaries too (not in M1b); until then, a run over the public
+    network misses about 0.3 % of its passes, all at sectored radars and
+    optical sensors.

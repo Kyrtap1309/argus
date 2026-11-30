@@ -61,6 +61,22 @@ pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
     parse(&bytes, path)
 }
 
+/// The bundled 100-object CelesTrak sample, built into the binary.
+const SAMPLE: &[u8] = include_bytes!("../../../assets/catalog/celestrak-sample.json");
+
+/// The bundled 100-object CelesTrak sample (`snapshot = "sample"` in a
+/// scenario), parsed from the copy built into the binary. Its
+/// [`Catalog::path`] is `assets/catalog/celestrak-sample.json`, the file in
+/// the repository it was built from.
+///
+/// # Errors
+///
+/// [`CatalogError::Parse`] only if the bundled file were invalid, which
+/// the tests rule out.
+pub fn bundled_sample() -> Result<Catalog, CatalogError> {
+    parse(SAMPLE, Path::new("assets/catalog/celestrak-sample.json"))
+}
+
 /// Parses an OMM JSON catalog held in memory, as [`load`] does; `path` only
 /// names it in errors and in [`Catalog::path`].
 ///

@@ -317,8 +317,8 @@ fn short_pass_between_samples_is_found() {
         .collect();
     let steps = SampleSteps::default();
     let pop = Population::from_elements(&env, &iss, t0, &steps);
-    assert_eq!(steps.leo, Seconds(40.0));
-    // Overhead between the samples at 0 s and 40 s, away from both.
+    assert_eq!(steps.leo, Seconds(20.0));
+    // Overhead between the samples at 20 s and 40 s, away from both.
     let tm = t0 + 30.0;
     let table = EnvTable::sample(&env, t0, t0 + 3600.0).unwrap();
     let s = NumericalPropagator::<Dop853>::truth()
@@ -451,14 +451,14 @@ fn engine_config_defaults() {
     assert_eq!(
         config.steps,
         SampleSteps {
-            leo: Seconds(40.0),
+            leo: Seconds(20.0),
             meo: Seconds(120.0),
             geo: Seconds(600.0),
         }
     );
     assert_eq!(config.tolerance, Seconds(1.0));
     assert!(config.peak_search);
-    assert_eq!(config.steps.for_mean_motion(15.0), Seconds(40.0));
+    assert_eq!(config.steps.for_mean_motion(15.0), Seconds(20.0));
     assert_eq!(config.steps.for_mean_motion(2.0), Seconds(120.0));
     assert_eq!(config.steps.for_mean_motion(1.1), Seconds(600.0));
     assert_eq!(config.steps.for_mean_motion(0.5), Seconds(600.0));

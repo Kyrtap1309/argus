@@ -7,13 +7,14 @@ use std::collections::btree_map::Entry;
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::id::NoradId;
 use argus_core::pass::{Pass, SensorIndex};
+use argus_core::position::Rotation;
 use argus_core::sensor::Sensor;
 use argus_core::state::State;
 use argus_core::units::Seconds;
 use argus_core::{Duration, Epoch};
 use rayon::prelude::*;
 
-use crate::numerical::{Body, EARTH_RADIUS_KM, EnvTable, Integrator, NumericalPropagator};
+use crate::numerical::{Body, Dop853, EARTH_RADIUS_KM, EnvTable, Integrator, NumericalPropagator};
 use crate::passes::{Finder, Node, ObjectPasses, OpenPass, SampleFrame, Station, rotation_pole};
 use crate::{AstroError, Environment, Sgp4};
 
@@ -37,11 +38,11 @@ pub struct SampleSteps {
 }
 
 impl Default for SampleSteps {
-    /// 40 s, 120 s and 600 s (ADR 0013; LEO 40 s since the M1b
-    /// pass-loss measurement).
+    /// 20 s, 120 s and 600 s (ADR 0013; LEO back to 20 s after the
+    /// public-network pass-loss measurement).
     fn default() -> Self {
         Self {
-            leo: Seconds(40.0),
+            leo: Seconds(20.0),
             meo: Seconds(120.0),
             geo: Seconds(600.0),
         }
@@ -183,6 +184,9 @@ pub struct Population {
     /// The passes in progress at `epoch`, per object (parallel to
     /// `objects`, so [`PopObject`] stays `Copy`), sorted by sensor.
     open: Vec<Vec<OpenPass>>,
+    /// The SGP4 propagator of each object (parallel to `objects`), for
+    /// [`Population::advance_sgp4`]; `None` for objects given as states.
+    sgp4: Vec<Option<Sgp4>>,
     rejected: Vec<(NoradId, String)>,
     /// No window has run yet: visibility at `epoch` is evaluated, not
     /// carried, and passes found there start truncated.
@@ -232,29 +236,35 @@ impl Population {
             epoch: start,
             objects: Vec::new(),
             open: Vec::new(),
+            sgp4: Vec::new(),
             rejected: Vec::new(),
             at_run_start: true,
         };
-        let results: Vec<Result<PopObject, (NoradId, String)>> = elements
+        let results: Vec<Result<(PopObject, Sgp4), (NoradId, String)>> = elements
             .par_iter()
             .map(|e| {
                 let norad = NoradId(e.norad_id);
-                let init = || -> Result<PopObject, AstroError> {
-                    let teme: State<Teme> = Sgp4::new(e)?.state_at(start)?;
-                    Ok(PopObject {
+                let init = || -> Result<(PopObject, Sgp4), AstroError> {
+                    let sgp4 = Sgp4::new(e)?;
+                    let teme: State<Teme> = sgp4.state_at(start)?;
+                    let object = PopObject {
                         norad,
                         state: env.transform(&teme)?,
                         body: Body::from_bstar(e.drag_term),
                         step: steps.for_mean_motion(e.mean_motion),
                         next_step_s: None,
-                    })
+                    };
+                    Ok((object, sgp4))
                 };
                 init().map_err(|err| (norad, err.to_string()))
             })
             .collect();
         for result in results {
             match result {
-                Ok(object) => pop.objects.push(object),
+                Ok((object, sgp4)) => {
+                    pop.objects.push(object);
+                    pop.sgp4.push(Some(sgp4));
+                }
                 Err(rejected) => pop.rejected.push(rejected),
             }
         }
@@ -290,6 +300,7 @@ impl Population {
         Ok(Self {
             epoch,
             open: vec![Vec::new(); objects.len()],
+            sgp4: vec![None; objects.len()],
             objects,
             rejected: Vec::new(),
             at_run_start: true,
@@ -383,6 +394,54 @@ impl Population {
         sensors: &[S],
         config: &EngineConfig,
     ) -> Result<WindowOutput, AstroError> {
+        self.advance_with(env, Source::Numerical(propagator), t1, sensors, config)
+    }
+
+    /// [`advance`](Self::advance) with SGP4 as the truth: each sample is
+    /// the object's SGP4 state from its catalog elements, rotated from TEME
+    /// to GCRF with one rotation per distinct sample time (as the GCRF→ITRF
+    /// rotations are). The [`PopObject`] states are updated to the window
+    /// end but not used. Objects SGP4 fails on move to
+    /// [`rejected`](Self::rejected), their open passes closing at their
+    /// last good sample.
+    ///
+    /// # Errors
+    ///
+    /// As for [`advance`](Self::advance), and
+    /// [`AstroError::InvalidInput`] if an object was not built by
+    /// [`from_elements`](Self::from_elements) and so has no elements.
+    pub fn advance_sgp4<S: Sensor>(
+        &mut self,
+        env: &Environment,
+        t1: Epoch,
+        sensors: &[S],
+        config: &EngineConfig,
+    ) -> Result<WindowOutput, AstroError> {
+        if let Some((object, _)) = self
+            .objects
+            .iter()
+            .zip(&self.sgp4)
+            .find(|(_, sgp4)| sgp4.is_none())
+        {
+            return Err(AstroError::InvalidInput {
+                message: format!(
+                    "NORAD {} has no elements for SGP4 truth (not built from elements)",
+                    object.norad.0
+                ),
+            });
+        }
+        self.advance_with::<Dop853, S>(env, Source::Sgp4, t1, sensors, config)
+    }
+
+    /// One window, with samples from `source`.
+    fn advance_with<I: Integrator, S: Sensor>(
+        &mut self,
+        env: &Environment,
+        source: Source<'_, I>,
+        t1: Epoch,
+        sensors: &[S],
+        config: &EngineConfig,
+    ) -> Result<WindowOutput, AstroError> {
         let t0 = self.epoch;
         if t1 < t0 {
             return Err(AstroError::InvalidInput {
@@ -413,11 +472,11 @@ impl Population {
             return Ok(WindowOutput::default());
         }
         let table = EnvTable::sample(env, t0, t1)?;
-        let grids = self.grids(env, &table, t1)?;
+        let grids = self.grids(env, &table, t1, matches!(source, Source::Sgp4))?;
         let stations: Vec<Station> = sensors.iter().map(Station::of).collect();
 
         let window = Window {
-            prop: propagator,
+            source,
             table: &table,
             grids: &grids,
             finder: Finder {
@@ -433,13 +492,17 @@ impl Population {
             .objects
             .par_iter()
             .zip(self.open.par_iter())
-            .map(|(o, open)| window.advance(o, open))
+            .zip(self.sgp4.par_iter())
+            .map(|((o, open), sgp4)| window.advance(o, sgp4.as_ref(), open))
             .collect();
 
         let mut out = WindowOutput::default();
         let mut kept = Vec::with_capacity(self.objects.len());
         let mut open = Vec::with_capacity(self.objects.len());
-        for (object, advanced) in self.objects.iter().zip(results) {
+        let mut sgp4 = Vec::with_capacity(self.objects.len());
+        for ((object, advanced), propagator) in
+            self.objects.iter().zip(results).zip(self.sgp4.drain(..))
+        {
             let norad = object.norad;
             let passes = advanced.passes;
             out.started
@@ -454,6 +517,7 @@ impl Population {
                         ..*object
                     });
                     open.push(passes.open);
+                    sgp4.push(propagator);
                 }
                 Err(reason) => {
                     self.rejected.push((norad, reason.clone()));
@@ -465,6 +529,7 @@ impl Population {
         out.stats.passes_closed = out.closed.len() as u64;
         self.objects = kept;
         self.open = open;
+        self.sgp4 = sgp4;
         self.epoch = t1;
         self.at_run_start = false;
         Ok(out)
@@ -472,12 +537,14 @@ impl Population {
 
     /// For each distinct object step (ms), the samples of the window from
     /// the epoch to `t1`, ending with `t1`, with the rotation, the Earth's
-    /// rotation axis and the Sun computed once per distinct sample time.
+    /// rotation axis and the Sun computed once per distinct sample time,
+    /// and the TEME→GCRF rotation too if `teme`.
     fn grids(
         &self,
         env: &Environment,
         table: &EnvTable,
         t1: Epoch,
+        teme: bool,
     ) -> Result<BTreeMap<i64, Vec<Sample>>, AstroError> {
         let t0 = self.epoch;
         let window_ms = millis(t1 - t0);
@@ -491,7 +558,9 @@ impl Population {
             .collect();
         steps.sort_unstable();
         steps.dedup();
-        let mut frames: BTreeMap<i64, SampleFrame> = BTreeMap::new();
+        let to_gcrf = |epoch: Epoch| teme.then(|| env.teme_to_gcrf(epoch)).transpose();
+        let mut frames: BTreeMap<i64, (SampleFrame, Option<Rotation<Teme, Gcrf>>)> =
+            BTreeMap::new();
         for &step in &steps {
             for ms in sample_offsets(step, window_ms) {
                 if let Entry::Vacant(slot) = frames.entry(ms) {
@@ -501,7 +570,10 @@ impl Population {
                     } else {
                         env.gcrf_to_itrf(epoch)?
                     };
-                    slot.insert(SampleFrame::new(to_itrf, pole, table.sun_gcrf_km(epoch)));
+                    slot.insert((
+                        SampleFrame::new(to_itrf, pole, table.sun_gcrf_km(epoch)),
+                        to_gcrf(epoch)?,
+                    ));
                 }
             }
         }
@@ -509,16 +581,18 @@ impl Population {
             t: (t1 - t0).to_seconds(),
             epoch: t1,
             frame: SampleFrame::new(to_itrf_1, pole, table.sun_gcrf_km(t1)),
+            to_gcrf: to_gcrf(t1)?,
         };
         Ok(steps
             .iter()
             .map(|&step| {
                 let grid = sample_offsets(step, window_ms)
                     .filter_map(|ms| {
-                        frames.get(&ms).map(|frame| Sample {
+                        frames.get(&ms).map(|(frame, to_gcrf)| Sample {
                             t: seconds(ms),
                             epoch: at(t0, ms),
                             frame: *frame,
+                            to_gcrf: *to_gcrf,
                         })
                     })
                     .chain(std::iter::once(end))
@@ -565,6 +639,17 @@ struct Sample {
     t: f64,
     epoch: Epoch,
     frame: SampleFrame,
+    /// The TEME→GCRF rotation, for SGP4 truth only.
+    to_gcrf: Option<Rotation<Teme, Gcrf>>,
+}
+
+/// Where a window's samples come from.
+#[derive(Debug, Clone, Copy)]
+enum Source<'a, I: Integrator> {
+    /// Numerical integration from each object's state.
+    Numerical(&'a NumericalPropagator<I>),
+    /// SGP4 from each object's elements, rotated from TEME to GCRF.
+    Sgp4,
 }
 
 /// One object after a window.
@@ -580,7 +665,7 @@ struct Advanced {
 
 /// What every object of one window shares.
 struct Window<'a, I: Integrator, S: Sensor> {
-    prop: &'a NumericalPropagator<I>,
+    source: Source<'a, I>,
     table: &'a EnvTable,
     /// For each step (ms), its samples, ending with the window end.
     grids: &'a BTreeMap<i64, Vec<Sample>>,
@@ -589,28 +674,18 @@ struct Window<'a, I: Integrator, S: Sensor> {
 }
 
 impl<I: Integrator, S: Sensor> Window<'_, I, S> {
-    /// Propagates one object through the window and finds its passes, or
-    /// says why the object failed.
-    fn advance(&self, object: &PopObject, open: &[OpenPass]) -> Advanced {
-        let failed = |reason: String| Advanced {
-            outcome: Err(reason),
-            samples: 0,
-            passes: self
-                .finder
-                .scan(object.norad, &[], open, self.at_run_start, true),
-        };
-        let Some(step) = step_ms(object.step) else {
-            return failed(format!(
-                "visibility step {} s is not between 1 ms and 1 day",
-                object.step.0
-            ));
-        };
-        let Some(grid) = self.grids.get(&step) else {
-            return failed(format!("no samples cached for step {step} ms"));
-        };
+    /// Integrates `object` through `grid`: its states at the samples it
+    /// reaches, the integrator step to continue with, and why it stopped
+    /// early, if it did.
+    fn integrate(
+        &self,
+        prop: &NumericalPropagator<I>,
+        object: &PopObject,
+        grid: &[Sample],
+    ) -> (Vec<State<Gcrf>>, Option<f64>, Option<String>) {
         let t_out: Vec<Epoch> = grid.iter().map(|s| s.epoch).collect();
         let propagate = |t_out: &[Epoch]| {
-            self.prop.propagate_with_step(
+            prop.propagate_with_step(
                 self.table,
                 &object.state,
                 &object.body,
@@ -618,7 +693,7 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
                 object.next_step_s,
             )
         };
-        let (states, next_step_s, failure) = match propagate(&t_out) {
+        match propagate(&t_out) {
             Ok((states, next_step_s)) => (states, next_step_s, None),
             Err(e) => {
                 // A re-entering object usually takes the integrator down
@@ -637,6 +712,31 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
                 }
                 (states, None, Some(e.to_string()))
             }
+        }
+    }
+
+    /// Propagates one object through the window and finds its passes, or
+    /// says why the object failed.
+    fn advance(&self, object: &PopObject, sgp4: Option<&Sgp4>, open: &[OpenPass]) -> Advanced {
+        let failed = |reason: String| Advanced {
+            outcome: Err(reason),
+            samples: 0,
+            passes: self
+                .finder
+                .scan(object.norad, &[], open, self.at_run_start, true),
+        };
+        let Some(step) = step_ms(object.step) else {
+            return failed(format!(
+                "visibility step {} s is not between 1 ms and 1 day",
+                object.step.0
+            ));
+        };
+        let Some(grid) = self.grids.get(&step) else {
+            return failed(format!("no samples cached for step {step} ms"));
+        };
+        let (states, next_step_s, failure) = match self.source {
+            Source::Numerical(prop) => self.integrate(prop, object, grid),
+            Source::Sgp4 => sgp4_samples(sgp4, grid),
         };
         let low = states
             .iter()
@@ -671,4 +771,33 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
             passes,
         }
     }
+}
+
+/// The SGP4 states of an object at the samples of `grid`, in GCRF, up to
+/// the first sample SGP4 fails at, and why it failed there, if it did.
+fn sgp4_samples(
+    sgp4: Option<&Sgp4>,
+    grid: &[Sample],
+) -> (Vec<State<Gcrf>>, Option<f64>, Option<String>) {
+    let Some(sgp4) = sgp4 else {
+        return (Vec::new(), None, Some("no elements for SGP4".to_owned()));
+    };
+    let mut states = Vec::with_capacity(grid.len());
+    for sample in grid {
+        let Some(to_gcrf) = sample.to_gcrf else {
+            return (states, None, Some("no TEME rotation cached".to_owned()));
+        };
+        match sgp4.state_at(sample.epoch) {
+            Ok(teme) => {
+                let m = to_gcrf.matrix();
+                states.push(State::new(
+                    sample.epoch,
+                    m * teme.position_km,
+                    m * teme.velocity_km_s,
+                ));
+            }
+            Err(e) => return (states, None, Some(e.to_string())),
+        }
+    }
+    (states, None, None)
 }

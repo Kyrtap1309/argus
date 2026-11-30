@@ -30,3 +30,15 @@ in which events are handled cannot depend on insertion order or scheduling.
 - Handling is sequential, so the queue is not a parallelism bottleneck only
   as long as handlers stay cheap; heavy work stays in the parallel window
   phase.
+
+## Amendments
+
+- 2026-12-01: kind ranks, fixed in M1b Task 8. `WindowStart` 0,
+  `PassStart` 1, `PassEnd` 2. The plan first ranked `PassEnd` before
+  `PassStart`, so that a pass ending and another starting at the same
+  instant would never be open together. But a zero-length pass (a grazing
+  pass the peak search finds as a single instant, or a pass that starts at
+  the run end and is closed there) then had its end handled before its
+  start. Two passes of the same object and sensor never touch, because
+  contiguous visibility is one pass, so ranking starts first is always
+  correct. A `WindowStart` at the same instant still comes first.

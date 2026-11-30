@@ -18,9 +18,10 @@ commands:
       run the performance gate (40,000 objects, 20 sites, 7 days; with
       --quick 1,000 objects, 5 sites, 1 day); without --threads it runs
       with 8 and with 20 threads, each in a child process
-  pass-loss [--objects <n>] [--hours <h>] [--catalog <path>]
+  pass-loss [--objects <n>] [--hours <h>] [--catalog <path>] [--scenario <path>]
       measure the passes coarse sampling misses against a 1 s reference
-      (ADR 0013; default 1,000 LEO objects, 24 h, the 20 gate radars)";
+      (ADR 0013; default 1,000 LEO objects, 24 h, the 20 gate radars, or
+      the sensors of the --scenario file)";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();

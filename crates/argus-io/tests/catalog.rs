@@ -118,3 +118,15 @@ fn missing_file_is_an_io_error() {
         other => panic!("expected an I/O error, got {other:?}"),
     }
 }
+
+#[test]
+fn bundled_sample_equals_the_file() {
+    let bundled = argus_io::catalog::bundled_sample().unwrap();
+    let file = load(&sample_path()).unwrap();
+    assert_eq!(bundled.sha256, file.sha256);
+    assert_eq!(bundled.elements.len(), file.elements.len());
+    assert_eq!(
+        bundled.path,
+        Path::new("assets/catalog/celestrak-sample.json")
+    );
+}

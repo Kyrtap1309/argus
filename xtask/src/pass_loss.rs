@@ -1,6 +1,7 @@
 //! How many passes coarse visibility sampling misses (ADR 0013).
 //!
-//! The same LEO population and gate sensors run three times: **A** with
+//! The same LEO population and sensors (the gate radars, or with
+//! `--scenario` the sensors of a scenario file) run three times: **A** with
 //! the default sample steps and no peak search, **B** with the default
 //! steps and the peak search, and **R**, the reference, with every step
 //! 1 s. A pass of R is matched by a configuration that has a pass of the
@@ -17,6 +18,8 @@ use std::time::Instant;
 use argus_astro::numerical::NumericalPropagator;
 use argus_astro::{EngineConfig, Environment, Population, SampleSteps};
 use argus_core::pass::Pass;
+use argus_core::scenario::PopulationFilter;
+use argus_core::sensor::Sensor as _;
 use argus_core::units::Seconds;
 use argus_io::data::{SnapshotKind, latest_snapshot, resolve_dir};
 use argus_sensors::AnySensor;
@@ -52,6 +55,8 @@ pub struct Options {
     pub hours: u32,
     /// The catalog to use instead of the default one.
     pub catalog: Option<PathBuf>,
+    /// A scenario whose sensors replace the gate radars.
+    pub scenario: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -60,6 +65,7 @@ impl Default for Options {
             objects: DEFAULT_OBJECTS,
             hours: DEFAULT_HOURS,
             catalog: None,
+            scenario: None,
         }
     }
 }
@@ -81,6 +87,7 @@ impl Options {
             };
             match arg {
                 "--catalog" => options.catalog = Some(PathBuf::from(value()?)),
+                "--scenario" => options.scenario = Some(PathBuf::from(value()?)),
                 "--objects" => {
                     let n = value()?;
                     match n.parse::<usize>() {
@@ -245,17 +252,11 @@ pub fn run(options: &Options) -> Result<(), String> {
     let env = environment(&data_dir)?;
     let catalog_path = catalog_path(options, &data_dir)?;
     let catalog = argus_io::catalog::load(&catalog_path).map_err(|e| e.to_string())?;
-    let elements: Vec<sgp4::Elements> = catalog
-        .elements
-        .iter()
-        .filter(|e| is_leo(e.mean_motion))
-        .take(options.objects)
-        .cloned()
-        .collect();
+    let elements = first_leo(&catalog.elements, options.objects);
     if elements.is_empty() {
         return Err(format!("{} holds no LEO objects", catalog_path.display()));
     }
-    let sensors = sensors(&env, SITES.len())?;
+    let (sensors, network) = choose_sensors(options, &env, &elements)?;
     let default = EngineConfig::default();
     let go = |name: &'static str, what: &str, engine: EngineConfig| -> Result<Run, String> {
         eprintln!("pass-loss: running {name} ({what})");
@@ -329,13 +330,80 @@ pub fn run(options: &Options) -> Result<(), String> {
         "{}",
         report(
             options,
-            &catalog_path,
-            &catalog.sha256,
-            elements.len(),
+            &Setup {
+                catalog_path: &catalog_path,
+                sha256: &catalog.sha256,
+                objects: elements.len(),
+                network: &network,
+                sensors: &sensors,
+            },
             &runs
         )
     );
     Ok(())
+}
+
+/// The sensors of the scenario at `path`, built by the engine as a run
+/// would build them. The scenario's population filter is dropped: the
+/// population stays pass-loss's own.
+fn scenario_sensors(
+    path: &Path,
+    env: &Environment,
+    elements: &[sgp4::Elements],
+) -> Result<Vec<AnySensor>, String> {
+    let mut scenario = argus_io::scenario::load(path).map_err(|e| e.to_string())?;
+    scenario.population = PopulationFilter::default();
+    let prepared = argus_engine::build(&scenario, elements, env)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(prepared.sensors)
+}
+
+/// The first `n` LEO objects of `elements`.
+fn first_leo(elements: &[sgp4::Elements], n: usize) -> Vec<sgp4::Elements> {
+    elements
+        .iter()
+        .filter(|e| is_leo(e.mean_motion))
+        .take(n)
+        .cloned()
+        .collect()
+}
+
+/// The sensors to measure with and a description of them: the scenario's
+/// with `--scenario`, else the gate radars.
+fn choose_sensors(
+    options: &Options,
+    env: &Environment,
+    elements: &[sgp4::Elements],
+) -> Result<(Vec<AnySensor>, String), String> {
+    Ok(match &options.scenario {
+        Some(path) => (
+            scenario_sensors(path, env, elements)?,
+            path.display().to_string(),
+        ),
+        None => (
+            sensors(env, SITES.len())?,
+            format!("the {} gate radars", SITES.len()),
+        ),
+    })
+}
+
+/// The elevation mask (deg) and range limit (km) of `sensor`.
+fn limits(sensor: &AnySensor) -> (f64, f64) {
+    let range = match sensor {
+        AnySensor::Radar(radar) => radar.max_range(),
+        AnySensor::Optical(optical) => optical.max_range(),
+    };
+    (sensor.min_elevation().0, range.0)
+}
+
+/// What a report describes besides the runs.
+struct Setup<'a> {
+    catalog_path: &'a Path,
+    sha256: &'a str,
+    objects: usize,
+    /// Where the sensors come from.
+    network: &'a str,
+    sensors: &'a [AnySensor],
 }
 
 /// The share (%) of `reference`'s passes that `candidate` misses.
@@ -348,22 +416,23 @@ fn share_pct(reference: &[Pass], candidate: &[Pass], slack: Seconds) -> f64 {
 }
 
 /// The printed result: setup, the table, and B's unmatched passes.
-fn report(
-    options: &Options,
-    catalog_path: &Path,
-    sha256: &str,
-    objects: usize,
-    runs: &[Run],
-) -> String {
+fn report(options: &Options, setup: &Setup<'_>, runs: &[Run]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "pass-loss: {objects} LEO objects (first by NORAD id), {} sites, {} h from {}",
-        SITES.len(),
+        "pass-loss: {} LEO objects (first by NORAD id), {} sensors ({}), {} h from {}",
+        setup.objects,
+        setup.sensors.len(),
+        setup.network,
         options.hours,
         start(),
     );
-    let _ = writeln!(out, "catalog: {} (sha256 {sha256})", catalog_path.display());
+    let _ = writeln!(
+        out,
+        "catalog: {} (sha256 {})",
+        setup.catalog_path.display(),
+        setup.sha256
+    );
     let _ = writeln!(
         out,
         "CPU: {}, {} rayon threads\n",
@@ -412,45 +481,73 @@ fn report(
         );
     }
     if let Some(b) = runs.iter().find(|r| r.name == "B") {
-        let missed = unmatched(&reference.passes, &b.passes, slack);
-        let (mut elevation, mut range, mut both) = (0, 0, 0);
-        for &k in &missed {
-            let p = &reference.passes[k];
-            let by_el = p.max_elevation.0 - MIN_ELEVATION_DEG <= ELEVATION_MARGIN_DEG;
-            let by_range = MAX_RANGE_KM - p.min_range.0 <= RANGE_MARGIN_KM;
-            match (by_el, by_range) {
-                (true, true) => both += 1,
-                (true, false) => elevation += 1,
-                (false, true) => range += 1,
-                (false, false) => {}
-            }
+        out.push_str(&b_unmatched(setup, &reference.passes, &b.passes, slack));
+    }
+    out
+}
+
+/// B's unmatched passes of `reference`: how many are near the elevation
+/// mask or the range limit, how many per sensor, and, if few, each one.
+fn b_unmatched(setup: &Setup<'_>, reference: &[Pass], b: &[Pass], slack: Seconds) -> String {
+    let mut out = String::new();
+    let missed = unmatched(reference, b, slack);
+    let (mut elevation, mut range, mut both) = (0, 0, 0);
+    let mut per_sensor: BTreeMap<u16, usize> = BTreeMap::new();
+    for &k in &missed {
+        let p = &reference[k];
+        *per_sensor.entry(p.sensor.0).or_default() += 1;
+        let (mask, limit) = setup
+            .sensors
+            .get(usize::from(p.sensor.0))
+            .map_or((MIN_ELEVATION_DEG, MAX_RANGE_KM), limits);
+        let by_el = p.max_elevation.0 - mask <= ELEVATION_MARGIN_DEG;
+        let by_range = limit - p.min_range.0 <= RANGE_MARGIN_KM;
+        match (by_el, by_range) {
+            (true, true) => both += 1,
+            (true, false) => elevation += 1,
+            (false, true) => range += 1,
+            (false, false) => {}
         }
-        let other = missed.len() - elevation - range - both;
-        let _ = writeln!(
-            out,
-            "\nB unmatched: {} total; elevation-limited (max elevation within \
-             {ELEVATION_MARGIN_DEG} deg of the mask) {elevation}, range-limited (min range \
-             within {RANGE_MARGIN_KM} km of the limit) {range}, both {both}, neither {other}",
-            missed.len()
+    }
+    let other = missed.len() - elevation - range - both;
+    let _ = writeln!(
+        out,
+        "\nB unmatched: {} total; elevation-limited (max elevation within \
+         {ELEVATION_MARGIN_DEG} deg of the sensor's mask) {elevation}, range-limited (min \
+         range within {RANGE_MARGIN_KM} km of its limit) {range}, both {both}, neither \
+         {other}",
+        missed.len()
+    );
+    if !per_sensor.is_empty() {
+        let list: Vec<String> = per_sensor
+            .iter()
+            .map(|(&k, n)| {
+                let name = setup
+                    .sensors
+                    .get(usize::from(k))
+                    .map_or_else(|| k.to_string(), |s| s.id().0.clone());
+                format!("{name} {n}")
+            })
+            .collect();
+        let _ = writeln!(out, "B unmatched by sensor: {}", list.join(", "));
+    }
+    if !missed.is_empty() && missed.len() <= LIST_MAX {
+        out.push_str(
+            "\n| norad | sensor | start | duration (s) | max el (deg) | min range (km) |\n",
         );
-        if !missed.is_empty() && missed.len() <= LIST_MAX {
-            out.push_str(
-                "\n| norad | sensor | start | duration (s) | max el (deg) | min range (km) |\n",
+        out.push_str("|--:|--:|---|--:|--:|--:|\n");
+        for &k in &missed {
+            let p = &reference[k];
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {:.1} | {:.2} | {:.0} |",
+                p.norad.0,
+                p.sensor.0,
+                p.start,
+                duration_s(p),
+                p.max_elevation.0,
+                p.min_range.0,
             );
-            out.push_str("|--:|--:|---|--:|--:|--:|\n");
-            for &k in &missed {
-                let p = &reference.passes[k];
-                let _ = writeln!(
-                    out,
-                    "| {} | {} | {} | {:.1} | {:.2} | {:.0} |",
-                    p.norad.0,
-                    p.sensor.0,
-                    p.start,
-                    duration_s(p),
-                    p.max_elevation.0,
-                    p.min_range.0,
-                );
-            }
         }
     }
     out
@@ -529,6 +626,14 @@ mod tests {
                 objects: 50,
                 hours: 2,
                 catalog: Some(PathBuf::from("c.json")),
+                scenario: None,
+            })
+        );
+        assert_eq!(
+            Options::parse(&["--scenario", "s.toml"]),
+            Ok(Options {
+                scenario: Some(PathBuf::from("s.toml")),
+                ..Options::default()
             })
         );
         assert!(Options::parse(&["--objects", "0"]).is_err());

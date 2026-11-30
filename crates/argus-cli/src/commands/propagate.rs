@@ -17,9 +17,6 @@ use clap::{Args, ValueEnum};
 use super::{Global, Out};
 use crate::error::CliError;
 
-/// The catalog used when there is neither `--catalog` nor a snapshot: the
-/// 100-object CelesTrak sample, built into the binary.
-const SAMPLE_CATALOG: &[u8] = include_bytes!("../../../../assets/catalog/celestrak-sample.json");
 /// How the bundled sample is named in messages.
 const SAMPLE_NAME: &str = "the bundled 100-object sample";
 
@@ -238,10 +235,7 @@ fn default_catalog(dir: &Path, quiet: bool) -> Result<Catalog, CliError> {
             dir.join("snapshots").display()
         );
     }
-    Ok(argus_io::catalog::parse(
-        SAMPLE_CATALOG,
-        Path::new(SAMPLE_NAME),
-    )?)
+    Ok(argus_io::catalog::bundled_sample()?)
 }
 
 /// Warns on stderr when `from`..`to` lies far from the element epoch, where
