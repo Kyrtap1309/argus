@@ -1,2 +1,6 @@
-# Vendored data is kept byte-for-byte as upstream ships it.
-exclude = ["crates/argus-astro/tests/data/**"]
+exclude = [
+  # Vendored data is kept byte-for-byte as upstream ships it.
+  "crates/argus-astro/tests/data/**",
+  # Deliberately unformatted for `hash_ignores_formatting`.
+  "crates/argus-io/tests/fixtures/scenario/mixed-reformatted.toml",
+]

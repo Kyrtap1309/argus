@@ -1,0 +1,19 @@
+# The public network over one day of the bundled catalog sample.
+# Runs anywhere: it needs only the data pinned in the repository.
+# `plus-australia.toml` is this scenario plus one radar in Western
+# Australia; compare the two runs to see what the radar adds.
+
+schema_version = 1
+name = "baseline"
+seed = 42
+start = "2026-11-30T00:00:00 UTC"
+duration = "1d"
+
+[catalog]
+snapshot = "sample"
+
+[truth]
+model = "numerical"
+
+[network]
+include = ["../networks/public.toml"]

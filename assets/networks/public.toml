@@ -1,0 +1,221 @@
+# A coarse model of part of the US Space Surveillance Network, built only
+# from public sources. Approximate and for education; see README.md.
+#
+# Conventions:
+# - Coordinates are rounded to 0.01° (about 1 km). Where a sensor's own
+#   position is not published, the comment says which reference point is
+#   used.
+# - Site heights below about 0.4 km are set to 0 (assumed): the effect on
+#   elevation angles is negligible at this model's precision.
+# - Ranges are published figures rounded down to 100 km.
+# - `# assumed` marks a value without a public figure, with the reason.
+# - Azimuth sectors run clockwise from the first bound to the second.
+
+schema_version = 1
+
+# ---------------------------------------------------------------- radars
+
+# Cobra Dane, Eareckson Air Station, Shemya, Alaska. One L-band face.
+# Range "out to 2000 miles" and "136° of azimuth coverage": MDA fact sheet,
+# https://web.archive.org/web/2016/https://www.mda.mil/global/documents/pdf/cobradane.pdf
+# Position: Wikipedia "Cobra Dane" (52°44'14"N 174°05'28"E).
+[[sensor]]
+id = "cobra-dane"
+kind = "radar"
+latitude_deg = 52.74
+longitude_deg = 174.09
+altitude_km = 0.0
+# assumed: no published mask; near the UEWR +3.5°
+min_elevation_deg = 3.0
+# 2000 mi = 3219 km
+max_range_km = 3200.0
+# 136° wide, centred on 270° (assumed: the fact sheet says only that it
+# "faces the western" area)
+azimuth_deg = [202.0, 338.0]
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/2197716/cobra-dane-radar/"
+
+# Upgraded Early Warning Radars (AN/FPS-132 and the Clear radar).
+# Range "out to 3000 miles", two faces of 120° (three at Fylingdales): MDA
+# fact sheet, https://web.archive.org/web/2016/https://www.mda.mil/global/documents/pdf/uewr1.pdf
+# Elevation coverage "+3.5 to +85 degrees": the 12 SWS (Thule) fact sheet as
+# quoted at https://en.wikipedia.org/wiki/Thule_Site_J ; used for every UEWR
+# (assumed: same radar family). The 85° ceiling is not modelled.
+# Face orientations are not published; each sector is 240° centred on the
+# direction the radar is described as facing (assumed boresight), from
+# https://mostlymissiledefense.com/2012/04/12/pave-paws-and-bmews-radars-april-12-2012/
+
+# Beale AFB, California; "oriented west". The 7 SWS fact sheet gives
+# "in excess of 5,000 kilometers" and 240°; the lower MDA figure is used.
+# Position: https://www.fortwiki.com/Beale_AFB_Pave_Paws_Radar_Site (39.136, -121.351).
+[[sensor]]
+id = "beale-uewr"
+kind = "radar"
+latitude_deg = 39.14
+longitude_deg = -121.35
+altitude_km = 0.0
+min_elevation_deg = 3.5
+# 3000 mi = 4828 km
+max_range_km = 4800.0
+# 240° centred on 270° (assumed)
+azimuth_deg = [150.0, 30.0]
+source = "https://www.buckley.spaceforce.mil/About-Us/Fact-Sheets/Article/2291691/7th-space-warning-squadron/"
+
+# Cape Cod SFS, Massachusetts; "oriented east". The 6 SWS fact sheet gives
+# "nearly 3,000 nautical miles in a 240-degree sweep"; the lower MDA figure
+# is used. Position: Wikipedia "Cape Cod Space Force Station" (41.7532, -70.5385).
+[[sensor]]
+id = "cape-cod-uewr"
+kind = "radar"
+latitude_deg = 41.75
+longitude_deg = -70.54
+altitude_km = 0.0
+min_elevation_deg = 3.5
+max_range_km = 4800.0
+# 240° centred on 90° (assumed)
+azimuth_deg = [330.0, 210.0]
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Article/2575788/6th-space-warning-squadron/"
+
+# Clear SFS, Alaska (13 SWS); "oriented north". Position: Wikipedia
+# "Clear Space Force Station" (64°17'26"N 149°11'13"W), the station
+# reference point; the radar is on the station.
+[[sensor]]
+id = "clear-uewr"
+kind = "radar"
+latitude_deg = 64.29
+longitude_deg = -149.19
+altitude_km = 0.0
+min_elevation_deg = 3.5
+max_range_km = 4800.0
+# 240° centred on 0° (assumed)
+azimuth_deg = [240.0, 120.0]
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/3687813/space-delta-4"
+
+# Pituffik Space Base (Thule), Greenland (12 SWS); two faces, "120 degrees
+# azimuth coverage" each, "oriented north". Position: Wikipedia
+# "Thule Site J" (76.570258, -68.298998), the radar site 21 km from the base.
+[[sensor]]
+id = "pituffik-uewr"
+kind = "radar"
+latitude_deg = 76.57
+longitude_deg = -68.30
+altitude_km = 0.0
+min_elevation_deg = 3.5
+max_range_km = 4800.0
+# 240° centred on 0° (assumed)
+azimuth_deg = [240.0, 120.0]
+source = "https://www.buckley.spaceforce.mil/About-Us/Fact-Sheets/Article/2291701/12th-space-warning-squadron/"
+
+# RAF Fylingdales, England; three faces, 360°, "3000 miles into space"
+# (RAF). Position: Wikipedia "RAF Fylingdales" (54°21'32"N 0°40'11"W).
+[[sensor]]
+id = "fylingdales-uewr"
+kind = "radar"
+latitude_deg = 54.36
+longitude_deg = -0.67
+altitude_km = 0.0
+min_elevation_deg = 3.5
+max_range_km = 4800.0
+source = "https://www.raf.mod.uk/our-organisation/stations/raf-fylingdales/"
+
+# AN/FPS-85, Eglin AFB Site C-6, Florida (20 SPSS). "120-degree azimuth of
+# coverage", a basketball-sized object "at a range of more than 35,000 km":
+# https://www.airandspaceforces.com/weapons/an-fps-85/
+# The antennas "face southward" (Wikipedia "Eglin AFB Site C-6"), position
+# 30°34'24"N 86°12'52"W from the same page.
+[[sensor]]
+id = "eglin-fps85"
+kind = "radar"
+latitude_deg = 30.57
+longitude_deg = -86.21
+altitude_km = 0.0
+# assumed: no published mask
+min_elevation_deg = 3.0
+max_range_km = 35000.0
+# 120° centred on 180° (assumed boresight due south)
+azimuth_deg = [120.0, 240.0]
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/3741067/20th-space-surveillance-squadron/"
+
+# PARCS, Cavalier SFS, North Dakota (10 SWS). One face "pointed northward"
+# and a range of 2000 miles: https://en.wikipedia.org/wiki/AN/FPQ-16_PARCS
+# Position: Wikipedia "Cavalier Space Force Station" (48°43'55"N 97°54'16"W).
+[[sensor]]
+id = "cavalier-parcs"
+kind = "radar"
+latitude_deg = 48.73
+longitude_deg = -97.90
+altitude_km = 0.0
+# assumed: no published mask
+min_elevation_deg = 3.0
+# 2000 mi = 3219 km
+max_range_km = 3200.0
+# assumed: width not published; 120° (one face) centred on 0°
+azimuth_deg = [300.0, 60.0]
+source = "https://www.buckley.spaceforce.mil/About-Us/Fact-Sheets/Article/2291696/10th-space-warning-squadron/"
+
+# Space Fence (AN/FSY-3), Kwajalein Atoll, Marshall Islands. "360-degrees
+# of azimuth coverage", "+20° to +90° elevation", a beach-ball-sized object
+# "at a of more than 36,000 km" (sic):
+# https://www.airandspaceforces.com/weapons/an-fsy-3/
+# Position: OpenStreetMap way 1487753244, "Kwajalein Atoll Space Fence
+# facility" (8.7233, 167.7185).
+[[sensor]]
+id = "space-fence"
+kind = "radar"
+latitude_deg = 8.72
+longitude_deg = 167.72
+altitude_km = 0.0
+min_elevation_deg = 20.0
+max_range_km = 36000.0
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/3741067/20th-space-surveillance-squadron/"
+
+# --------------------------------------------------------------- optical
+
+# GEODSS: three telescopes per site that "primarily operate between civil
+# sunset and civil sunrise", so the Sun limit is civil twilight, -6°. No
+# range limit: the sites track deep-space objects. The elevation mask is
+# assumed (20°, a common telescope limit; none is published).
+
+# GEODSS, 15 SPSS Det. 1, White Sands Missile Range, "on Route 525, 30 miles
+# southeast of the town of Socorro". Position: Stallion Range Center, which
+# fits that description (OpenStreetMap way 93010827, 33.8174, -106.6526);
+# the telescopes' own position is not published. Height 4,944 ft (USGS
+# GNIS, via https://topoquest.com/place-detail.php?id=929538).
+[[sensor]]
+id = "geodss-socorro"
+kind = "optical"
+latitude_deg = 33.82
+longitude_deg = -106.65
+altitude_km = 1.5
+# assumed
+min_elevation_deg = 20.0
+sun_elevation_max_deg = -6.0
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/3739428/15th-space-surveillance-squadron-det-1/"
+
+# GEODSS, Maui Space Surveillance Complex, "at the 10,023 foot-summit of
+# Haleakala". Position: Wikipedia "Maui Space Surveillance Complex"
+# (20.7083, -156.2581).
+[[sensor]]
+id = "geodss-maui"
+kind = "optical"
+latitude_deg = 20.71
+longitude_deg = -156.26
+altitude_km = 3.05
+# assumed
+min_elevation_deg = 20.0
+sun_elevation_max_deg = -6.0
+source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/3739425/15th-space-surveillance-squadron/"
+
+# GEODSS, 15 SPSS Det. 2, Diego Garcia, British Indian Ocean Territory.
+# Position: the island reference point, Wikipedia "Diego Garcia"
+# (7°18'48"S 72°24'40"E); the telescopes' own position is not published and
+# may be up to about 15 km from it.
+[[sensor]]
+id = "geodss-diego-garcia"
+kind = "optical"
+latitude_deg = -7.31
+longitude_deg = 72.41
+altitude_km = 0.0
+# assumed
+min_elevation_deg = 20.0
+sun_elevation_max_deg = -6.0
+source = "https://www.petersonschriever.spaceforce.mil/About-Us/Fact-Sheets/Display/Article/3620757/15th-space-surveillance-squadron-det-2"
