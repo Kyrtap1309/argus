@@ -155,7 +155,7 @@ model = "numerical"                  # or "sgp4"
 
 [engine]                             # optional; tuning, documented as such
 window = "1h"
-step = { leo = "20s", meo = "120s", geo = "600s" }
+step = { leo = "40s", meo = "120s", geo = "600s" }
 peak_search = true
 
 [network]
@@ -210,7 +210,7 @@ is committed for tests and the demo. CI caches the data directory.
 
 Populations propagate in lockstep over time windows (~1 h), so memory stays
 flat and only passes are kept. Visibility is sampled on a coarse step per
-mean-motion band (LEO above 11.25 rev/day: 20 s; MEO: 120 s; GEO and above,
+mean-motion band (LEO above 11.25 rev/day: 40 s; MEO: 120 s; GEO and above,
 at or below 1.1 rev/day: 600 s). These bands only pick the step and are
 independent of the ESA orbit classes used in reports. Between samples the
 state is interpolated by cubic Hermite, using position and velocity at both

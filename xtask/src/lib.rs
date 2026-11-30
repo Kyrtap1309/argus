@@ -1,5 +1,6 @@
 //! Repository automation for Argus: the crate dependency rule check
-//! (ADR 0010) and the performance gate ([`bench_gate`]).
+//! (ADR 0010), the performance gate ([`bench_gate`]) and the measurement of
+//! passes missed by coarse sampling ([`pass_loss`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -7,6 +8,7 @@ use std::fmt;
 use cargo_metadata::{DependencyKind, Metadata, Package};
 
 pub mod bench_gate;
+pub mod pass_loss;
 mod rules;
 
 pub use rules::{RULES, TOOLING};

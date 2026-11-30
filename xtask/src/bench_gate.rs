@@ -248,7 +248,7 @@ pub fn start() -> Epoch {
 }
 
 /// The workspace root, the parent of the xtask crate.
-fn workspace_root() -> &'static Path {
+pub(crate) fn workspace_root() -> &'static Path {
     let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
     xtask.parent().unwrap_or(xtask)
 }
@@ -287,7 +287,7 @@ fn catalog_path(options: &Options, data_dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// The CPU model from `/proc/cpuinfo`, if available.
-fn cpu_model() -> Option<String> {
+pub(crate) fn cpu_model() -> Option<String> {
     let text = fs::read_to_string("/proc/cpuinfo").ok()?;
     text.lines()
         .filter_map(|line| line.split_once(':'))
@@ -406,9 +406,7 @@ fn run_children(options: &Options) -> Result<Value, String> {
 fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let config = options.config();
     let data_dir = resolve_dir(None).map_err(|e| e.to_string())?;
-    let files = locate(&data_dir, &Manifest::bundled()).map_err(|e| e.to_string())?;
-    let env = Environment::load(&files.de440s, &files.pck, &files.earth_orientation)
-        .map_err(|e| e.to_string())?;
+    let env = environment(&data_dir)?;
     let catalog_path = catalog_path(options, &data_dir)?;
     let catalog = argus_io::catalog::load(&catalog_path).map_err(|e| e.to_string())?;
     let population = top_up(&catalog.elements, config.objects);
@@ -464,6 +462,13 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
             "passes": passes,
         }],
     }))
+}
+
+/// The ephemeris, frame and Earth-orientation data in `data_dir`, loaded.
+pub(crate) fn environment(data_dir: &Path) -> Result<Environment, String> {
+    let files = locate(data_dir, &Manifest::bundled()).map_err(|e| e.to_string())?;
+    Environment::load(&files.de440s, &files.pck, &files.earth_orientation)
+        .map_err(|e| e.to_string())
 }
 
 /// The first `count` sites of [`SITES`] as radars `test-00`, `test-01`, …

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use cargo_metadata::MetadataCommand;
 use xtask::bench_gate::{self, Options};
+use xtask::pass_loss;
 use xtask::{RULES, TOOLING, check, internal_graph};
 
 const USAGE: &str = "\
@@ -16,7 +17,10 @@ commands:
   bench-gate [--quick] [--catalog <path>] [--threads <n>] [--out <path>]
       run the performance gate (40,000 objects, 20 sites, 7 days; with
       --quick 1,000 objects, 5 sites, 1 day); without --threads it runs
-      with 8 and with 20 threads, each in a child process";
+      with 8 and with 20 threads, each in a child process
+  pass-loss [--objects <n>] [--hours <h>] [--catalog <path>]
+      measure the passes coarse sampling misses against a 1 s reference
+      (ADR 0013; default 1,000 LEO objects, 24 h, the 20 gate radars)";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -28,12 +32,16 @@ fn main() -> ExitCode {
             Ok(options) => run_bench_gate(&options),
             Err(message) => usage_error(&message),
         },
+        ["pass-loss", rest @ ..] => match pass_loss::Options::parse(rest) {
+            Ok(options) => report(pass_loss::run(&options)),
+            Err(message) => usage_error(&message),
+        },
         ["-h" | "--help" | "help"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
         [] => usage_error("missing command"),
-        [cmd, ..] if !matches!(*cmd, "check-deps" | "bench-gate") => {
+        [cmd, ..] if !matches!(*cmd, "check-deps" | "bench-gate" | "pass-loss") => {
             usage_error(&format!("unknown command '{cmd}'"))
         }
         _ => usage_error("invalid arguments to check-deps"),
@@ -46,7 +54,11 @@ fn usage_error(message: &str) -> ExitCode {
 }
 
 fn run_bench_gate(options: &Options) -> ExitCode {
-    match bench_gate::run(options) {
+    report(bench_gate::run(options))
+}
+
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");

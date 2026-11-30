@@ -37,10 +37,11 @@ pub struct SampleSteps {
 }
 
 impl Default for SampleSteps {
-    /// 20 s, 120 s and 600 s (ADR 0013).
+    /// 40 s, 120 s and 600 s (ADR 0013; LEO 40 s since the M1b
+    /// pass-loss measurement).
     fn default() -> Self {
         Self {
-            leo: Seconds(20.0),
+            leo: Seconds(40.0),
             meo: Seconds(120.0),
             geo: Seconds(600.0),
         }

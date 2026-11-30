@@ -15,8 +15,8 @@ at a given time.
 - Propagate all objects in lockstep over time windows (~1 h); compute
   visibility per window and keep only passes.
 - Sample visibility on a coarse step per regime (LEO 20 s, MEO 120 s, GEO
-  and above 600 s), configurable in the scenario, and refine boundaries by
-  bisection to 1 s.
+  and above 600 s; LEO 40 s since the 2026-11-30 measurement amendment),
+  configurable in the scenario, and refine boundaries by bisection to 1 s.
 - M1b adds a test that measures how many short LEO passes the 20 s step
   misses compared with a 1 s step, and records the result here.
 
@@ -24,8 +24,14 @@ at a given time.
 
 - Memory is independent of run length; the window loop matches the
   discrete-event engine and future tasking.
-- Passes shorter than the coarse step can be missed; the loss is not
-  measured yet.
+- Passes shorter than the coarse step can be missed. With the peak search
+  on, the M1b measurement (amendment below) found no reference pass missed
+  at a 20 s or a 40 s LEO step; without it, 0.015 % at 20 s and 0.040 %
+  at 40 s (1 000 objects). That holds only for what was measured: radars
+  with a 6 000 km range, no field-of-regard sectors and no optical
+  sensors. The peak search recovers only passes hidden by elevation;
+  passes hidden by range, a sector or lighting (optical darkness) are
+  not recovered, so such sensors can still lose short passes at 40 s.
 
 ## Amendments
 
@@ -50,3 +56,58 @@ at a given time.
     hashed with the scenario (spec §3.3). Defaults: window 1 h, steps LEO
     20 s, MEO 120 s, GEO 600 s, boundary tolerance 1 s.
   - The measurement of missed short LEO passes is still due (M1b, Task 5).
+- 2026-11-30: passes missed by coarse sampling, measured.
+  - `cargo run --release -p xtask -- pass-loss` runs one LEO population
+    (mean motion above 11.25 rev/day, the first N by NORAD id) for 24 h
+    from 2026-12-01T00:00 UTC over the 20 bench-gate radars (mask 10°,
+    range 6 000 km, all-sky: no field-of-regard sectors; no optical
+    sensors, so no lighting constraint), in configurations **A** (default
+    steps, no peak search), **B** (default steps, peak search), **R**
+    (every step 1 s, the reference) and **C** (B with the LEO step
+    doubled, since B missed at most 0.1 %). A pass of R is matched by a
+    pass of the same object and sensor that overlaps it or is within the
+    1 s boundary tolerance of it:
+    with strict overlap, six grazing passes (0 s long, peak 10.00°) that
+    B and R both find, placed under 1 s apart, counted as misses.
+  - Catalog `catalog-spacetrack-20261129T2143Z.json`, SHA-256
+    `50bc2afd7470b923d2b82f2e50347d987e0ce04a6d6fcaff665af80addfca567`.
+    Intel Core i5-14600K, 20 rayon threads, WSL2 with ~11 GB, release
+    build.
+  - Default size, 1 000 LEO objects:
+
+    | config | LEO/MEO/GEO step (s) | peak search | passes | missed | missed % | wall (s) |
+    |---|---|---|--:|--:|--:|--:|
+    | A | 20/120/600 | off | 92 017 | 14 | 0.015 | 0.20 |
+    | B | 20/120/600 | on  | 92 031 | 0 | 0.000 | 0.19 |
+    | R | 1/1/1      | on  | 92 031 | – | – | 0.96 |
+    | C | 40/120/600 | on  | 92 031 | 0 | 0.000 | 0.19 |
+
+    The shortest pass A missed lasts 2 s. These wall times are too short
+    to rank B and C, so the run was repeated on every LEO object.
+  - All 28 800 LEO objects of the snapshot (17 rejected at
+    initialisation):
+
+    | config | LEO/MEO/GEO step (s) | peak search | passes | missed | missed % | wall (s) |
+    |---|---|---|--:|--:|--:|--:|
+    | A | 20/120/600 | off | 2 450 084 | 529 | 0.022 | 16.5 |
+    | B | 20/120/600 | on  | 2 450 613 | 0 | 0.000 | 16.5 |
+    | R | 1/1/1      | on  | 2 450 613 | – | – | 37.1 |
+    | C | 40/120/600 | on  | 2 450 613 | 0 | 0.000 | 13.4 |
+
+    No configuration produced a pass that R does not have. An earlier run
+    of the same size gave B 16.0 s and C 13.7 s.
+  - Decision: the default LEO step becomes **40 s**. C misses no more
+    than B (≤ 0.1 %) and is about 19 % faster at full LEO size. MEO and
+    GEO steps, the window and the tolerance are unchanged; the other
+    defaults of the M1b amendment above stand.
+  - Re-run at 1 000 objects with the new default: A (40 s, no peak search)
+    misses 37 of 92 031 passes (0.040 %, shortest 2 s), B misses none. The
+    peak search is what makes 40 s safe; a scenario that turns it off
+    should also shorten the LEO step. The command then offers an 80 s C,
+    which also missed none at that size; it was not adopted, as the plan
+    allows one doubling and 80 s was not measured at full size.
+  - Scope: the result covers radars without sectors only. M1b Task 7
+    re-runs the measurement with the public network (sectors, optical
+    sensors and their lighting constraint); if configuration B (default
+    steps, peak search) then misses more than 0.1 %, the LEO default
+    reverts to 20 s.

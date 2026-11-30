@@ -161,7 +161,7 @@ fn rejected_elements_are_counted_not_fatal() {
 #[test]
 fn step_policy_by_mean_motion() {
     let steps = SampleSteps::default();
-    assert_eq!(steps.for_mean_motion(15.0), Seconds(20.0));
+    assert_eq!(steps.for_mean_motion(15.0), Seconds(40.0));
     assert_eq!(steps.for_mean_motion(2.0), Seconds(120.0));
     assert_eq!(steps.for_mean_motion(1.0027), Seconds(600.0));
     assert_eq!(steps.for_mean_motion(0.5), Seconds(600.0));
@@ -239,8 +239,8 @@ fn windows_chain_without_double_counting() {
     let second = advance(&env, &mut halves, t1).unwrap();
     let halves_end = halves.finish(t1);
 
-    // 70 LEO objects at 20 s, 14 MEO at 120 s and 16 GEO at 600 s.
-    assert_eq!(one.stats.samples, 70 * 180 + 14 * 30 + 16 * 6);
+    // 70 LEO objects at 40 s, 14 MEO at 120 s and 16 GEO at 600 s.
+    assert_eq!(one.stats.samples, 70 * 90 + 14 * 30 + 16 * 6);
     assert_eq!(
         first.stats.samples + second.stats.samples,
         one.stats.samples
