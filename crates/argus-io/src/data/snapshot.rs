@@ -62,6 +62,11 @@ impl SnapshotKind {
         }
     }
 
+    /// Whether `file_name` names a snapshot of this kind.
+    pub(super) fn matches(self, file_name: &str) -> bool {
+        self.stamp_of(file_name).is_some()
+    }
+
     /// The stamp of `file_name` if it names a snapshot of this kind.
     fn stamp_of(self, file_name: &str) -> Option<&str> {
         let stamp = file_name
@@ -206,6 +211,6 @@ pub(super) fn read_sidecar(sidecar: &Path) -> Result<String, DataError> {
         .to_ascii_lowercase())
 }
 
-fn file_name(path: &Path) -> Option<&str> {
+pub(super) fn file_name(path: &Path) -> Option<&str> {
     path.file_name().and_then(|n| n.to_str())
 }

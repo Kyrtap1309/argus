@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::snapshot::{SNAPSHOT_DIR, read_sidecar, sidecar_path, snapshot_files};
-use super::{DataError, Manifest};
+use super::snapshot::{SNAPSHOT_DIR, file_name, read_sidecar, sidecar_path, snapshot_files};
+use super::{DataError, Manifest, SnapshotKind};
 
 /// The read buffer size for hashing.
 const BUF_LEN: usize = 8 * 1024;
@@ -26,20 +26,33 @@ pub enum FileStatus {
         /// The path relative to the data directory.
         name: String,
     },
-    /// Present but its SHA-256 differs, or it cannot be read.
+    /// No snapshot of a kind every run needs.
+    NoSnapshot {
+        /// The kind that is absent.
+        kind: SnapshotKind,
+    },
+    /// Present but its SHA-256 differs.
     Corrupt {
         /// The path relative to the data directory.
         name: String,
         /// The SHA-256 from the manifest or sidecar.
         expected: String,
-        /// The SHA-256 of the file, or why it could not be hashed.
+        /// The SHA-256 of the file.
         actual: String,
+    },
+    /// The file, its sidecar or the snapshot directory cannot be read.
+    Unreadable {
+        /// The path relative to the data directory.
+        name: String,
+        /// Why, with its causes.
+        reason: String,
     },
 }
 
 /// Checks every pinned file of `manifest` and every snapshot in `dir`
 /// against its recorded SHA-256. Pinned files come first, in manifest order,
-/// then snapshots sorted by name.
+/// then snapshots sorted by name, then [`FileStatus::NoSnapshot`] if there
+/// is no Earth-orientation snapshot.
 #[must_use]
 pub fn verify(dir: &Path, manifest: &Manifest) -> Vec<FileStatus> {
     let mut statuses: Vec<FileStatus> = manifest
@@ -50,6 +63,10 @@ pub fn verify(dir: &Path, manifest: &Manifest) -> Vec<FileStatus> {
 
     match snapshot_files(dir) {
         Ok(files) => {
+            let required = SnapshotKind::EarthOrientation;
+            let has_required = files
+                .iter()
+                .any(|p| file_name(p).is_some_and(|n| required.matches(n)));
             for path in files {
                 let name = relative_name(&path);
                 let sidecar = sidecar_path(&path);
@@ -61,11 +78,13 @@ pub fn verify(dir: &Path, manifest: &Manifest) -> Vec<FileStatus> {
                 }
                 statuses.push(check(&path, name, read_sidecar(&sidecar)));
             }
+            if !has_required {
+                statuses.push(FileStatus::NoSnapshot { kind: required });
+            }
         }
-        Err(e) => statuses.push(FileStatus::Corrupt {
+        Err(e) => statuses.push(FileStatus::Unreadable {
             name: SNAPSHOT_DIR.to_owned(),
-            expected: "a readable directory".to_owned(),
-            actual: with_causes(&e),
+            reason: with_causes(&e),
         }),
     }
     statuses
@@ -78,10 +97,9 @@ fn check(path: &Path, name: String, expected: Result<String, DataError>) -> File
     let expected = match expected {
         Ok(hash) => hash,
         Err(e) => {
-            return FileStatus::Corrupt {
+            return FileStatus::Unreadable {
                 name,
-                expected: "a readable sidecar".to_owned(),
-                actual: with_causes(&e),
+                reason: with_causes(&e),
             };
         }
     };
@@ -92,10 +110,9 @@ fn check(path: &Path, name: String, expected: Result<String, DataError>) -> File
             expected,
             actual,
         },
-        Err(e) => FileStatus::Corrupt {
+        Err(e) => FileStatus::Unreadable {
             name,
-            expected,
-            actual: with_causes(&e),
+            reason: with_causes(&e),
         },
     }
 }

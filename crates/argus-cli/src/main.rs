@@ -3,6 +3,7 @@
 mod commands;
 mod error;
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -16,18 +17,30 @@ use commands::{Command, Global};
     name = "argus",
     bin_name = "argus",
     version,
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    after_help = "First run: `argus data fetch pinned`, then `argus data fetch earth-orientation`."
 )]
 struct Cli {
     /// The data directory [default: `ARGUS_DATA_DIR`, then the platform data
     /// directory].
-    #[arg(long, global = true, value_name = "DIR")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIR",
+        help_heading = "Global options"
+    )]
     data_dir: Option<PathBuf>,
-    /// Print only problems, not per-file success lines.
-    #[arg(short, long, global = true, conflicts_with = "verbose")]
+    /// Print only results and problems, no informational lines.
+    #[arg(
+        short,
+        long,
+        global = true,
+        conflicts_with = "verbose",
+        help_heading = "Global options"
+    )]
     quiet: bool,
     /// Also print the data directory in use.
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, help_heading = "Global options")]
     verbose: bool,
     #[command(subcommand)]
     command: Command,
@@ -37,8 +50,16 @@ fn main() -> ExitCode {
     // Long messages (paths, one-line reasons) stay on one line so they can
     // be searched and copied. Installing fails only if a hook already
     // exists, which cannot happen this early.
-    let _ = miette::set_hook(Box::new(|_| {
-        Box::new(miette::MietteHandlerOpts::new().wrap_lines(false).build())
+    // Without a terminal, or with NO_COLOR, errors are plain ASCII.
+    let fancy = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let _ = miette::set_hook(Box::new(move |_| {
+        Box::new(
+            miette::MietteHandlerOpts::new()
+                .wrap_lines(false)
+                .unicode(fancy)
+                .color(fancy)
+                .build(),
+        )
     }));
     let cli = Cli::parse();
     let global = Global {

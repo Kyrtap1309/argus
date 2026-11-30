@@ -17,6 +17,14 @@ pub enum Command {
     /// Fetch and verify reference data and catalog snapshots.
     Data(data::DataArgs),
     /// Propagate one catalog object and print its GCRF positions.
+    ///
+    /// Prints one row every `--step` seconds from `--from` to `--to`
+    /// inclusive; with `--site`, also the azimuth, elevation and range from
+    /// that site.
+    #[command(after_help = "Examples:
+  argus propagate --norad 25544 --from 2026-11-29T10:00:00Z --to 2026-11-29T11:00:00Z
+  argus propagate --norad 25544 --from 2026-11-29T10:00:00Z --to 2026-11-29T11:00:00Z \\
+    --step 300 --site 52.23,21.01,0.1 --model truth")]
     Propagate(propagate::PropagateArgs),
 }
 
@@ -25,7 +33,7 @@ pub enum Command {
 pub struct Global<'a> {
     /// `--data-dir`, if given.
     pub data_dir: Option<&'a Path>,
-    /// `-q`: suppress per-file success lines.
+    /// `-q`: suppress informational lines.
     pub quiet: bool,
     /// `-v`: report the data directory in use on stderr.
     pub verbose: bool,

@@ -193,6 +193,9 @@ fn verify_reports_missing_and_corrupt() {
             FileStatus::Missing {
                 name: "pck11.pca".to_owned()
             },
+            FileStatus::NoSnapshot {
+                kind: SnapshotKind::EarthOrientation
+            },
         ]
     );
 
@@ -214,6 +217,11 @@ fn verify_reports_missing_and_corrupt() {
     let actual = sha256_file(&bad.path).unwrap();
 
     let statuses = verify(tmp.path(), &manifest);
+    assert!(
+        !statuses
+            .iter()
+            .any(|s| matches!(s, FileStatus::NoSnapshot { .. }))
+    );
     assert!(statuses.contains(&FileStatus::Ok {
         name: "snapshots/earth-orientation-20261129T1005Z.bpc".to_owned()
     }));

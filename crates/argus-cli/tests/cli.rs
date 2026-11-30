@@ -441,7 +441,7 @@ fn propagate_site_parse_error_names_the_format() {
 }
 
 #[test]
-fn propagate_without_any_catalog_says_how_to_get_one() {
+fn propagate_without_any_catalog_uses_the_bundled_sample() {
     let dir = empty_dir();
     argus()
         .current_dir(dir.path())
@@ -451,9 +451,59 @@ fn propagate_without_any_catalog_says_how_to_get_one() {
         .args(["--norad", "25544", "--from", "2026-11-28T21:00:00Z"])
         .args(["--to", "2026-11-28T22:00:00Z"])
         .assert()
+        // The sample is found; the kernels are not.
         .code(1)
-        .stderr(contains("--catalog"))
-        .stderr(contains("argus data fetch catalog"));
+        .stderr(contains("bundled 100-object sample"))
+        .stderr(contains("argus data fetch catalog"))
+        .stderr(contains("argus data fetch pinned"));
+}
+
+#[test]
+fn propagate_far_from_the_epoch_warns() {
+    let dir = empty_dir();
+    let run = |extra: &[&str]| {
+        let out = argus()
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["propagate", "--norad", "25544", "--catalog"])
+            .arg(sample_catalog())
+            .args([
+                "--from",
+                "2026-03-01T00:00:00Z",
+                "--to",
+                "2026-03-01T01:00:00Z",
+            ])
+            .args(extra)
+            .output()
+            .expect("argus runs");
+        String::from_utf8(out.stderr).expect("utf-8 output")
+    };
+    let warning = "from the element epoch";
+    assert!(run(&[]).contains(warning));
+    assert!(!run(&["--allow-stale"]).contains(warning));
+}
+
+#[test]
+fn propagate_into_the_earth_is_an_error() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    // Decades before the ISS elements' epoch, SGP4 puts it inside the Earth.
+    argus()
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["propagate", "--norad", "25544", "--catalog"])
+        .arg(sample_catalog())
+        .args([
+            "--from",
+            "1990-01-01T00:00:00Z",
+            "--to",
+            "1990-01-01T00:00:00Z",
+        ])
+        .arg("--allow-stale")
+        .assert()
+        .code(1)
+        .stderr(contains("re-entered"));
 }
 
 /// A data directory whose fetch log says Earth orientation was requested a
@@ -497,4 +547,53 @@ fn too_soon_without_a_snapshot_says_when_to_retry() {
         .assert()
         .code(1)
         .stderr(contains("was last requested at").and(contains("run the same command after")));
+}
+
+#[test]
+fn propagate_writes_csv_and_json_with_velocity() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let (from, to) = sample_window(25_544, 10);
+    let run = |format: &str| {
+        let out = argus()
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["-q", "propagate", "--norad", "25544", "--catalog"])
+            .arg(sample_catalog())
+            .args(["--from", &from, "--to", &to, "--step", "300"])
+            .args(["--site", "52.23,21.01,0.1", "--format", format])
+            .output()
+            .expect("argus runs");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf-8 output")
+    };
+
+    let csv = run("csv");
+    let mut lines = csv.lines();
+    assert_eq!(
+        lines.next(),
+        Some("time_utc,x_km,y_km,z_km,vx_km_s,vy_km_s,vz_km_s,az_deg,el_deg,range_km")
+    );
+    let first: Vec<&str> = lines.next().expect("a row").split(',').collect();
+    assert_eq!(first.len(), 10, "{first:?}");
+    let speed = first[4..7]
+        .iter()
+        .map(|c| number(c).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!((7.0..8.0).contains(&speed), "|v| = {speed} km/s");
+
+    let json = run("json");
+    assert_eq!(json.lines().count(), 3, "{json}");
+    let row = json.lines().next().expect("a row");
+    assert!(
+        row.starts_with(&format!("{{\"time_utc\":\"{}", &from[..19])),
+        "{row}"
+    );
+    assert!(row.contains("\"vx_km_s\":") && row.ends_with('}'), "{row}");
 }

@@ -28,17 +28,16 @@ pub enum CliError {
     /// parse error.
     #[error("{0}")]
     Usage(String),
-    /// No `--catalog`, no catalog snapshot and no bundled sample.
-    #[error(
-        "no catalog: pass `--catalog <path>` or run `argus data fetch catalog` (no snapshot in {}, no {})",
-        snapshots.display(),
-        sample.display()
-    )]
-    NoCatalog {
-        /// The data directory's snapshot folder that was searched.
-        snapshots: PathBuf,
-        /// The sample path that was tried.
-        sample: PathBuf,
+    /// The data directory does not exist or is not a directory.
+    #[error("data directory `{}` does not exist", .0.display())]
+    NoDataDir(PathBuf),
+    /// The object fell below 100 km: its elements no longer describe it.
+    #[error("NORAD {norad} is below 100 km altitude at {at}; it has re-entered")]
+    Reentered {
+        /// The object.
+        norad: u64,
+        /// The first output time it is that low (UTC).
+        at: String,
     },
     /// A catalog file could not be loaded.
     #[error(transparent)]
@@ -61,6 +60,9 @@ impl miette::Diagnostic for CliError {
         let help = match self {
             Self::Data(e) | Self::Fetch(FetchError::Data(e)) => data_help(e)?,
             Self::Fetch(e) => fetch_help(e)?,
+            Self::NoDataDir(_) => "run `argus data fetch pinned` to create it, or check \
+                `--data-dir` and `ARGUS_DATA_DIR`"
+                .to_owned(),
             Self::Astro(AstroError::Data { .. }) => "run `argus data verify`; if the file is a \
                 snapshot, delete it and its `.sha256` file so the previous snapshot is used, or \
                 fetch a new one"

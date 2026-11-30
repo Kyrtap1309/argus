@@ -58,7 +58,17 @@ pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
         path: path.to_path_buf(),
         source,
     })?;
-    let mut elements: Vec<sgp4::Elements> = serde_json::from_slice(&bytes).map_err(|e| {
+    parse(&bytes, path)
+}
+
+/// Parses an OMM JSON catalog held in memory, as [`load`] does; `path` only
+/// names it in errors and in [`Catalog::path`].
+///
+/// # Errors
+///
+/// [`CatalogError::Parse`] if `bytes` is not a JSON array of OMM objects.
+pub fn parse(bytes: &[u8], path: &Path) -> Result<Catalog, CatalogError> {
+    let mut elements: Vec<sgp4::Elements> = serde_json::from_slice(bytes).map_err(|e| {
         // The position is in `line` and `column`; drop serde_json's copy.
         let full = e.to_string();
         let position = format!(" at line {} column {}", e.line(), e.column());
@@ -70,7 +80,7 @@ pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
             message,
         }
     })?;
-    let sha256 = sha256_bytes(&bytes);
+    let sha256 = sha256_bytes(bytes);
 
     // Latest epoch first within each id, so `dedup_by_key` keeps it.
     elements.sort_by(|a, b| {

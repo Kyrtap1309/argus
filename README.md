@@ -37,8 +37,10 @@ time_utc                          x_km          y_km          z_km    az_deg    
 2026-11-28T21:15:16.896Z     -3692.891     -4609.604      3345.549   356.521   -47.449    9964.321
 ```
 
-Positions are GCRF in km. Run it from the repository root, since the
-catalog path is relative. Data goes to the platform data directory
+Positions are GCRF in km; `--format csv` or `--format json` adds the
+velocity. Run it from the repository root, since the catalog path is
+relative; without `--catalog` or a catalog snapshot, a built-in copy of the
+sample is used. Data goes to the platform data directory
 (`~/.local/share/argus` on Linux) unless `--data-dir` or `ARGUS_DATA_DIR`
 says otherwise. Fetches respect the providers' limits; a second run
 within 24 h reports the Earth-orientation snapshot as up to date. Build the
