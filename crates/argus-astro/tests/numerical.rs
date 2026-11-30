@@ -268,6 +268,40 @@ fn dop853_rejects_unordered_output_times() {
 }
 
 #[test]
+fn dop853_validate_rejects_bad_settings() {
+    assert!(Dop853::default().validate().is_ok());
+    let bad = [
+        Dop853 {
+            rtol: 0.0,
+            ..Dop853::default()
+        },
+        Dop853 {
+            rtol: f64::NAN,
+            ..Dop853::default()
+        },
+        Dop853 {
+            atol: -1e-9,
+            ..Dop853::default()
+        },
+        Dop853 {
+            atol: f64::INFINITY,
+            ..Dop853::default()
+        },
+        Dop853 {
+            max_steps: 0,
+            ..Dop853::default()
+        },
+    ];
+    for integrator in bad {
+        let err = integrator.validate().unwrap_err();
+        assert!(
+            matches!(err, argus_astro::AstroError::Integration { .. }),
+            "{integrator:?}: {err:?}"
+        );
+    }
+}
+
+#[test]
 fn propagate_rejects_epochs_outside_the_table() {
     let Some(env) = common::environment() else {
         return;

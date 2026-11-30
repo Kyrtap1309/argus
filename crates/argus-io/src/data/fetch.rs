@@ -45,6 +45,10 @@ pub const SPACETRACK_QUERY_URL: &str = "https://www.space-track.org/basicspaceda
 /// The body `CelesTrak` sends with HTTP 200 for a group with no elements.
 const CELESTRAK_NO_DATA: &[u8] = b"No GP data found";
 
+/// The first bytes of a NAIF binary PCK kernel (the DAF file record's
+/// `LOCIDW` for a PCK), such as `earth_latest_high_prec.bpc`.
+const BINARY_PCK_MAGIC: &[u8] = b"DAF/PCK ";
+
 /// The fetch log file in the data directory.
 const FETCH_LOG: &str = "fetch-log.toml";
 
@@ -58,14 +62,20 @@ const SPACETRACK_INTERVAL: Duration = Duration::from_hours(1.0);
 /// A fetch that did not complete. Nothing is written when one occurs.
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    /// The provider's minimum interval since the last success has not passed.
+    /// The provider's minimum interval since the last request to it (whether
+    /// that request succeeded, was refused or returned an unusable body) has
+    /// not passed.
     #[error(
-        "`{url}` was fetched recently; the provider allows the next download at {next_allowed}"
+        "`{url}` was last requested at {last_attempt}; the provider allows the next request at \
+         {next_allowed}"
     )]
     TooSoon {
         /// The URL that was not requested.
         url: String,
-        /// When it may be fetched again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
+        /// When it, or its provider, was last requested, UTC
+        /// `YYYY-MM-DDTHH:MM:SSZ`.
+        last_attempt: String,
+        /// When it may be requested again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
         next_allowed: String,
     },
     /// The server answered with a status other than 200.
@@ -85,9 +95,13 @@ pub enum FetchError {
     },
     /// Space-Track answered the login with 200 but reported a failed login.
     #[error(
-        "Space-Track rejected the login; check `SPACETRACK_IDENTITY` and `SPACETRACK_PASSWORD`"
+        "Space-Track rejected the login; check `SPACETRACK_IDENTITY` and `SPACETRACK_PASSWORD`{}",
+        retry_hint(Some(next_allowed))
     )]
-    LoginRejected,
+    LoginRejected {
+        /// When Space-Track may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
+        next_allowed: String,
+    },
     /// A downloaded pinned file differs in size or SHA-256 from the manifest.
     #[error(
         "downloaded `{name}` does not match the size and SHA-256 in the data manifest and was \
@@ -97,13 +111,19 @@ pub enum FetchError {
         /// The pinned file name.
         name: String,
     },
-    /// A 200 response whose body is not the JSON expected from that URL.
-    #[error("`{url}` returned an unexpected body ({reason}); nothing was saved, retry later")]
+    /// A 200 response whose body is not what that URL serves (JSON GP
+    /// elements, or a binary PCK kernel).
+    #[error(
+        "`{url}` returned an unexpected body ({reason}); nothing was saved{}",
+        retry_hint(Some(next_allowed))
+    )]
     InvalidBody {
         /// The requested URL.
         url: String,
         /// Why the body was rejected.
         reason: String,
+        /// When this provider may be asked again, UTC `YYYY-MM-DDTHH:MM:SSZ`.
+        next_allowed: String,
     },
     /// No response was received.
     ///
@@ -202,12 +222,16 @@ impl FetchLog {
 
     /// [`FetchError::TooSoon`] if `url` may not be fetched at `now`.
     fn check(&self, url: &str, min_interval: Duration, now: Epoch) -> Result<(), FetchError> {
-        match self.next_allowed(url, min_interval, now) {
-            Some(next) => Err(FetchError::TooSoon {
+        match (
+            self.next_allowed(url, min_interval, now),
+            self.last_attempt.get(url),
+        ) {
+            (Some(next), Some(last)) => Err(FetchError::TooSoon {
                 url: url.to_owned(),
+                last_attempt: utc_text(*last),
                 next_allowed: utc_text(next),
             }),
-            None => Ok(()),
+            _ => Ok(()),
         }
     }
 }
@@ -257,9 +281,15 @@ pub fn fetch_pinned(
 /// Downloads the Earth-orientation kernel as a new snapshot, at most once
 /// per 24 h.
 ///
+/// A body that is not a binary PCK kernel (for example the HTML page of a
+/// captive portal or a proxy) is rejected, so it never becomes the newest
+/// snapshot that [`locate`](super::locate) picks.
+///
 /// # Errors
 ///
 /// [`FetchError::TooSoon`] (no request is made), [`FetchError::Status`],
+/// [`FetchError::InvalidBody`] if the body does not start with `DAF/PCK `
+/// (the request still counts against the 24 h limit),
 /// [`FetchError::Transport`] or [`FetchError::Data`].
 pub fn fetch_earth_orientation(
     http: &dyn Http,
@@ -269,6 +299,18 @@ pub fn fetch_earth_orientation(
     let urls = [EARTH_ORIENTATION_URL];
     limited(http, dir, now, &urls, EARTH_ORIENTATION_INTERVAL, |s| {
         let body = s.get_ok(EARTH_ORIENTATION_URL)?;
+        if !body.starts_with(BINARY_PCK_MAGIC) {
+            let start = &body[..body.len().min(BINARY_PCK_MAGIC.len())];
+            return Err(s.invalid_body(
+                EARTH_ORIENTATION_URL,
+                format!(
+                    "expected a NAIF binary PCK kernel starting with `DAF/PCK `, got {} bytes \
+                     starting with `{}`",
+                    body.len(),
+                    start.escape_ascii()
+                ),
+            ));
+        }
         Ok(save_snapshot(
             dir,
             SnapshotKind::EarthOrientation,
@@ -298,10 +340,9 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
             if body.trim_ascii() == CELESTRAK_NO_DATA {
                 continue;
             }
-            for element in json_array(url, &body)? {
-                let norad = norad_id(&element).ok_or_else(|| FetchError::InvalidBody {
-                    url: url.to_owned(),
-                    reason: "an element has no valid `NORAD_CAT_ID`".to_owned(),
+            for element in s.json_array(url, &body)? {
+                let norad = norad_id(&element).ok_or_else(|| {
+                    s.invalid_body(url, "an element has no valid `NORAD_CAT_ID`".to_owned())
                 })?;
                 let newer = merged
                     .get(&norad)
@@ -312,10 +353,8 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
             }
         }
         let merged: Vec<Value> = merged.into_values().collect();
-        let bytes = serde_json::to_vec(&merged).map_err(|e| FetchError::InvalidBody {
-            url: CELESTRAK_URLS[0].to_owned(),
-            reason: e.to_string(),
-        })?;
+        let bytes = serde_json::to_vec(&merged)
+            .map_err(|e| s.invalid_body(CELESTRAK_URLS[0], e.to_string()))?;
         Ok(save_snapshot(
             dir,
             SnapshotKind::CatalogCelestrak,
@@ -348,10 +387,12 @@ pub fn fetch_spacetrack(
             return Err(s.refused(SPACETRACK_LOGIN_URL, login.status));
         }
         if login_failed(&login.body) {
-            return Err(FetchError::LoginRejected);
+            return Err(FetchError::LoginRejected {
+                next_allowed: s.next_allowed.clone(),
+            });
         }
         let body = s.get_ok(SPACETRACK_QUERY_URL)?;
-        json_array(SPACETRACK_QUERY_URL, &body)?;
+        s.json_array(SPACETRACK_QUERY_URL, &body)?;
         Ok(save_snapshot(
             dir,
             SnapshotKind::CatalogSpaceTrack,
@@ -427,6 +468,22 @@ impl Session<'_> {
         Ok(response)
     }
 
+    /// The error for a 200 response whose body is unusable.
+    fn invalid_body(&self, url: &str, reason: String) -> FetchError {
+        FetchError::InvalidBody {
+            url: url.to_owned(),
+            reason,
+            next_allowed: self.next_allowed.clone(),
+        }
+    }
+
+    /// The body parsed as a JSON array.
+    fn json_array(&self, url: &str, body: &[u8]) -> Result<Vec<Value>, FetchError> {
+        serde_json::from_slice(body).map_err(|e| {
+            self.invalid_body(url, format!("expected a JSON array of GP elements: {e}"))
+        })
+    }
+
     /// The error for a non-200 from this provider.
     fn refused(&self, url: &str, status: u16) -> FetchError {
         FetchError::Status {
@@ -461,14 +518,6 @@ fn get_ok(http: &dyn Http, url: &str) -> Result<Vec<u8>, FetchError> {
     }
 }
 
-/// The body parsed as a JSON array.
-fn json_array(url: &str, body: &[u8]) -> Result<Vec<Value>, FetchError> {
-    serde_json::from_slice(body).map_err(|e| FetchError::InvalidBody {
-        url: url.to_owned(),
-        reason: format!("expected a JSON array of GP elements: {e}"),
-    })
-}
-
 /// The `NORAD_CAT_ID` of a GP element, given as a number or a string.
 fn norad_id(element: &Value) -> Option<u64> {
     match element.get("NORAD_CAT_ID")? {
@@ -491,7 +540,8 @@ fn login_failed(body: &[u8]) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("failed"))
 }
 
-/// The end of the [`FetchError::Status`] message.
+/// The end of the [`FetchError::Status`], [`FetchError::LoginRejected`] and
+/// [`FetchError::InvalidBody`] messages.
 fn retry_hint(next_allowed: Option<&str>) -> String {
     match next_allowed {
         Some(at) => {

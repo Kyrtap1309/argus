@@ -21,6 +21,7 @@ serde_json.workspace = true
 sgp4.workspace = true
 
 [dev-dependencies]
+argus-io = { path = "../crates/argus-io", features = ["test-support"] }
 assert_cmd.workspace = true
 insta.workspace = true
 predicates.workspace = true

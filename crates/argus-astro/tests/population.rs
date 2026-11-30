@@ -263,3 +263,26 @@ fn invalid_force_model_is_an_error_and_leaves_population_unchanged() {
     assert_eq!(pop.objects, before.objects);
     assert_eq!(pop.rejected, before.rejected);
 }
+
+#[test]
+fn invalid_integrator_is_an_error_and_leaves_population_unchanged() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let mut pop = Population::from_elements(&env, &sample_elements(), t0);
+    let before = pop.clone();
+    let invalid = NumericalPropagator {
+        model: ForceModel::truth(),
+        integrator: Dop853 {
+            rtol: -1.0,
+            ..Dop853::default()
+        },
+    };
+
+    let err = step_window(&env, &invalid, &mut pop, t0, t0 + 3600.0, &sites(&env)).unwrap_err();
+    println!("{err}");
+    assert!(err.to_string().contains("rtol"), "{err}");
+    assert_eq!(pop.objects, before.objects);
+    assert_eq!(pop.rejected, before.rejected);
+}

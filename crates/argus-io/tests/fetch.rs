@@ -232,7 +232,12 @@ fn too_soon_makes_no_request() {
     let err = fetch_earth_orientation(&http, dir.path(), now()).unwrap_err();
 
     match &err {
-        FetchError::TooSoon { url, next_allowed } => {
+        FetchError::TooSoon {
+            url,
+            last_attempt,
+            next_allowed,
+        } => {
+            assert_eq!(last_attempt, "2026-11-29T11:30:00Z");
             assert_eq!(url, EARTH_ORIENTATION_URL);
             assert_eq!(next_allowed, "2026-11-30T11:30:00Z");
         }
@@ -304,6 +309,55 @@ fn earth_orientation_is_saved_and_logged() {
 }
 
 #[test]
+fn earth_orientation_body_that_is_not_a_pck_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new(vec![ok("<html><body>Sign in to the Wi-Fi</body></html>")]);
+
+    let err = fetch_earth_orientation(&http, dir.path(), now()).unwrap_err();
+
+    match &err {
+        FetchError::InvalidBody {
+            url, next_allowed, ..
+        } => {
+            assert_eq!(url, EARTH_ORIENTATION_URL);
+            assert_eq!(next_allowed, "2026-11-30T12:00:00Z");
+        }
+        other => panic!("expected InvalidBody, got {other:?}"),
+    }
+    assert!(err.to_string().contains("2026-11-30T12:00:00Z"), "{err}");
+    assert_eq!(
+        latest_snapshot(dir.path(), SnapshotKind::EarthOrientation).unwrap(),
+        None
+    );
+    assert_eq!(file_names(dir.path()), ["fetch-log.toml"]);
+}
+
+#[test]
+fn too_soon_names_the_last_attempt_without_claiming_a_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new(vec![status(403)]);
+    fetch_celestrak(&http, dir.path(), now()).unwrap_err();
+
+    let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
+
+    match &err {
+        FetchError::TooSoon {
+            last_attempt,
+            next_allowed,
+            ..
+        } => {
+            assert_eq!(last_attempt, "2026-11-29T12:00:00Z");
+            assert_eq!(next_allowed, "2026-11-29T14:00:00Z");
+        }
+        other => panic!("expected TooSoon, got {other:?}"),
+    }
+    let text = err.to_string();
+    assert!(!text.contains("fetched"), "{text}");
+    assert!(text.contains("2026-11-29T12:00:00Z"), "{text}");
+    assert!(text.contains("2026-11-29T14:00:00Z"), "{text}");
+}
+
+#[test]
 fn celestrak_groups_are_merged_and_deduplicated() {
     let dir = tempfile::tempdir().unwrap();
     let mut responses = vec![
@@ -354,7 +408,11 @@ fn celestrak_body_that_is_not_a_json_array_is_rejected() {
 
     let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
 
-    assert!(matches!(err, FetchError::InvalidBody { .. }), "{err:?}");
+    assert!(
+        matches!(err, FetchError::InvalidBody { ref next_allowed, .. } if next_allowed == "2026-11-29T14:00:00Z"),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("2026-11-29T14:00:00Z"), "{err}");
     assert_eq!(http.requests().len(), 1);
     assert_eq!(
         latest_snapshot(dir.path(), SnapshotKind::CatalogCelestrak).unwrap(),
@@ -408,7 +466,11 @@ fn spacetrack_failed_login_body_sends_no_query() {
 
     let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
 
-    assert!(matches!(err, FetchError::LoginRejected), "{err:?}");
+    assert!(
+        matches!(err, FetchError::LoginRejected { ref next_allowed } if next_allowed == "2026-11-29T13:00:00Z"),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("2026-11-29T13:00:00Z"), "{err}");
     assert_eq!(http.requests().len(), 1);
     // The attempt is logged (so a retry waits an hour), without the password.
     assert_no_secret(&fs::read_to_string(dir.path().join("fetch-log.toml")).unwrap());

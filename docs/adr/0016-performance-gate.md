@@ -10,11 +10,14 @@ objects, 20 sensors and 7 simulated days, in under about 10 minutes on 8
 cores. If the truth propagator misses it, SGP4 becomes the truth model for
 the background population, or the budget is revised.
 
-`cargo xtask bench-gate` measures exactly that workload:
+`cargo xtask bench-gate` measures a stand-in for that workload:
 
 - **Population.** It takes the latest Space-Track snapshot and tops it up to
   40,000 objects. Each synthetic copy has its mean anomaly and RAAN shifted
-  by seeded uniform offsets (seed 42).
+  by seeded uniform offsets (seed 42). Phase-shifted copies of real objects
+  are allowed by spec §2.3, but they are not the eventual synthetic debris
+  distribution. That distribution has more low-LEO, drag-heavy objects,
+  which take more integration steps, so it may cost more per object.
 - **Sites.** There are 20 fictitious sites, with longitudes every 18° and
   latitudes alternating ±35°. Each has a 10° elevation mask and a 6,000 km
   range.
@@ -32,11 +35,15 @@ the background population, or the budget is revised.
 
 Measured run:
 
-- Catalog: `catalog-spacetrack-20261129T2143Z.json`, SHA-256 `50bc2afd…a567`.
+- Catalog: `catalog-spacetrack-20261129T2143Z.json`, SHA-256
+  `50bc2afd7470b923d2b82f2e50347d987e0ce04a6d6fcaff665af80addfca567`.
   It has 33,015 objects, topped up with 6,985 synthetic copies.
 - Hardware: Intel Core i5-14600K, 14 cores (6 P + 8 E) and 20 hardware
   threads. WSL reports 20 logical CPUs and about 11 GB of RAM.
 - System: Linux 6.6 under WSL2, rustc 1.100.1, release build.
+- The spec budget is for 8 cores. On this hybrid P/E CPU under WSL2, 8
+  rayon threads are a proxy for that: the scheduler decides which cores they
+  run on. Bare metal, or 8 cores of one kind, may give different times.
 
 | threads | objects | rejected | samples | visible | wall (s) |
 |--------:|--------:|---------:|--------:|--------:|---------:|
@@ -64,13 +71,23 @@ fallback of §2.3 is not needed.
 - The background population uses the same force model as the tracked
   objects. Model mismatch remains only between the truth and filter models,
   as §2.3 intends.
-- The margin (about 7.5× on 8 threads) has to cover the rest of the run:
+- The margin (about 7.6× on 8 threads) has to cover the rest of the run:
   bisection of pass boundaries (M1b), measurement generation, the filters
   and tasking. Visibility here is coarse-step only.
 - Going from 8 to 20 threads gains only 1.2×. The E-cores and
   hyper-threads add little. More threads will not make up for slower
-  per-object work, so the gate is re-run when the force model or
-  visibility changes.
+  per-object work, so we recommend re-running the full gate when the force
+  model or visibility changes. Nothing enforces this: CI runs only
+  `bench-gate --quick`.
 - The numbers belong to one machine and one snapshot. A re-run with a newer
   snapshot changes the counts but should stay within the same order of
   magnitude.
+
+## Open question
+
+The gate, like `Population::from_elements`, starts truth by running SGP4 to
+the run start. Spec §2.3 says initial truth states come from SGP4 at each
+element set's epoch. Following the spec adds numerical integration over each
+element set's age before the run starts: up to 30 days for the Space-Track
+query, which only asks for epochs in the last 30 days. That cost is not in
+the measured times. The M1b plan decides which to follow.

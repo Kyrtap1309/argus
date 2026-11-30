@@ -146,7 +146,8 @@ fn step_ms(object: &PopObject) -> Option<i64> {
 /// # Errors
 ///
 /// [`AstroError::Integration`] if `t1` is before `t0`, an object's state
-/// is not at `t0` or the force model is invalid;
+/// is not at `t0`, or the force model or the integrator's settings are
+/// invalid;
 /// [`AstroError::OutsideCoverage`] or [`AstroError::Anise`] if the data do
 /// not cover the window. `pop` is unchanged on error.
 // `prop` and `pop` are the names of the public signature.
@@ -173,6 +174,7 @@ pub fn step_window<I: Integrator>(
         });
     }
     prop.model.validate()?;
+    prop.integrator.validate()?;
     let window_ms = millis(t1 - t0);
     let table = EnvTable::sample(env, t0, t1)?;
     // Normally three distinct steps (20, 120 and 600 s).

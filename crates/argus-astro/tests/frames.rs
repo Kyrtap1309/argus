@@ -166,3 +166,23 @@ fn gcrf_to_itrf_dcm_matches_state_transform() {
         Err(AstroError::OutsideCoverage { .. })
     ));
 }
+
+#[test]
+fn unloadable_file_is_named_with_a_hint() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unloadable-data");
+    std::fs::create_dir_all(&dir).unwrap();
+    let junk = dir.join("earth-orientation-20261129T0000Z.bpc");
+    std::fs::write(&junk, b"<html>captive portal</html>").unwrap();
+
+    let err = argus_astro::Environment::load(&junk, &junk, &junk).unwrap_err();
+
+    let text = err.to_string();
+    println!("{text}");
+    assert!(
+        matches!(err, AstroError::Data { ref path, .. } if *path == junk),
+        "{err:?}"
+    );
+    assert!(text.contains(&junk.display().to_string()), "{text}");
+    assert!(text.contains("argus data verify"), "{text}");
+    assert!(text.contains("delete it"), "{text}");
+}

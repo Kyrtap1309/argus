@@ -24,6 +24,7 @@ name = "argus"
 path = "src/main.rs" # the binary name differs from the package name
 
 [dev-dependencies]
+argus-io = { path = "../argus-io", features = ["test-support"] }
 assert_cmd.workspace = true
 predicates.workspace = true
 tempfile.workspace = true

@@ -6,10 +6,20 @@ use std::time::Duration;
 /// The `User-Agent` sent with every request.
 const USER_AGENT: &str = concat!("argus/", env!("CARGO_PKG_VERSION"));
 
-/// The time allowed to open a connection.
+// Timeouts bound stalls, not total time: `de440s.bsp` is about 32 MB, and a
+// limit on the whole request (ureq's `timeout_global`, or `timeout_recv_body`,
+// which is a total for the body) would fail it deterministically on a slow
+// but working link (300 s fails below about 110 KB/s). Instead, resolving
+// and connecting (TCP and TLS) get a fixed budget, and each transport read
+// or write (headers, body, TLS records) must make progress within
+// `STALL_TIMEOUT`; ureq restarts that limit for every read and write. A
+// transfer that keeps moving is never cut off; one that stops is.
+
+/// The time allowed to resolve the host name, and separately to connect
+/// (TCP and TLS handshake).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// The time allowed for a whole request, body included.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+/// The longest wait for any single read or write to make progress.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The largest response body read, in bytes (`de440s.bsp` is about 32 MB).
 const MAX_BODY: u64 = 256 * 1024 * 1024;
@@ -67,8 +77,9 @@ pub trait Http {
 }
 
 /// The real client: a `ureq` agent with a cookie store (for the Space-Track
-/// session), rustls with bundled roots, the Argus `User-Agent`, a 30 s
-/// connect timeout and a 300 s limit per request.
+/// session), rustls with bundled roots, the Argus `User-Agent`, 30 s each to
+/// resolve and to connect, and 60 s for any read or write to make progress
+/// (no limit on the total time of a transfer that keeps moving).
 #[derive(Debug)]
 pub struct UreqHttp {
     agent: ureq::Agent,
@@ -81,8 +92,10 @@ impl UreqHttp {
         let config = ureq::Agent::config_builder()
             .user_agent(USER_AGENT)
             .http_status_as_error(false)
+            .timeout_resolve(Some(CONNECT_TIMEOUT))
             .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(REQUEST_TIMEOUT))
+            .timeout_per_read(Some(STALL_TIMEOUT))
+            .timeout_per_write(Some(STALL_TIMEOUT))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

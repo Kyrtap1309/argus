@@ -141,8 +141,9 @@ impl<I: Integrator> NumericalPropagator<I> {
     ///
     /// # Errors
     ///
-    /// [`AstroError::Integration`] if the force model is invalid, an epoch
-    /// lies outside `table`, `t_out` is not ordered, or integration fails.
+    /// [`AstroError::Integration`] if the force model or the integrator's
+    /// settings are invalid, an epoch lies outside `table`, `t_out` is not
+    /// ordered, or integration fails.
     pub fn propagate(
         &self,
         table: &EnvTable,
@@ -151,6 +152,7 @@ impl<I: Integrator> NumericalPropagator<I> {
         t_out: &[Epoch],
     ) -> Result<Vec<State<Gcrf>>, AstroError> {
         self.model.validate()?;
+        self.integrator.validate()?;
         table.check(s.epoch)?;
         for t in t_out {
             table.check(*t)?;

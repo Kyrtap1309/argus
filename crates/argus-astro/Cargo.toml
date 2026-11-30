@@ -21,7 +21,7 @@ sgp4.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-argus-io = { path = "../argus-io" }
+argus-io = { path = "../argus-io", features = ["test-support"] }
 criterion.workspace = true
 proptest.workspace = true
 serde.workspace = true

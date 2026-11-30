@@ -143,18 +143,7 @@ fn sample_catalog() -> PathBuf {
 /// Prints `skipping: <reason>` and returns `None` if the data is missing,
 /// unless `ARGUS_REQUIRE_DATA=1`, in which case it panics.
 fn data_dir() -> Option<PathBuf> {
-    use argus_io::data::{Manifest, locate, resolve_dir};
-    let dir = resolve_dir(None);
-    match dir.and_then(|dir| locate(&dir, &Manifest::bundled()).map(|_| dir)) {
-        Ok(dir) => Some(dir),
-        Err(e) if std::env::var_os("ARGUS_REQUIRE_DATA").is_some_and(|v| v == "1") => {
-            panic!("ARGUS_REQUIRE_DATA=1 but data is missing: {e}")
-        }
-        Err(e) => {
-            println!("skipping: {e}");
-            None
-        }
-    }
+    argus_io::test_support::data_files().map(|(dir, _)| dir)
 }
 
 /// The element epoch of `norad` in the sample catalog, as ISO 8601 UTC, and

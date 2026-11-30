@@ -13,6 +13,14 @@ type Rhs<'a> = dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync + 'a;
 
 /// An initial-value solver for 6-component states.
 pub trait Integrator: Send + Sync {
+    /// Checks the integrator's settings, so a bad setting is reported once
+    /// instead of failing every solve.
+    ///
+    /// # Errors
+    ///
+    /// [`AstroError::Integration`] naming the invalid setting.
+    fn validate(&self) -> Result<(), AstroError>;
+
     /// Integrates `rhs` forward from `(t0, y0)` and returns the state at
     /// each of `t_out`, which must be strictly increasing and not before
     /// `t0` (an entry may equal `t0`).
@@ -61,6 +69,22 @@ impl ODE<f64, Vector6<f64>> for Closure<'_> {
 }
 
 impl Integrator for Dop853 {
+    /// Requires finite, positive `rtol` and `atol` and a positive `max_steps`.
+    fn validate(&self) -> Result<(), AstroError> {
+        let invalid = |message: String| Err(AstroError::Integration { message });
+        for (name, value) in [("rtol", self.rtol), ("atol", self.atol)] {
+            if !(value.is_finite() && value > 0.0) {
+                return invalid(format!(
+                    "DOP853 {name} must be finite and positive, got {value}"
+                ));
+            }
+        }
+        if self.max_steps == 0 {
+            return invalid("DOP853 max_steps must be positive, got 0".to_owned());
+        }
+        Ok(())
+    }
+
     fn solve(
         &self,
         rhs: &(dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync),

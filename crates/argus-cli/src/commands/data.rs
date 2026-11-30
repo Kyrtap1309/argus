@@ -66,9 +66,17 @@ pub fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
         DataCommand::Verify => run_verify(&dir, &mut out, global.quiet)?,
         DataCommand::Fetch(target) => match run_fetch(target, &dir, &mut out, global.quiet) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(CliError::Fetch(FetchError::TooSoon { url, next_allowed })) => {
-                let at = next_allowed.strip_suffix('Z').unwrap_or(&next_allowed);
-                eprintln!("not fetched: {url} allowed again at {at} UTC");
+            Err(CliError::Fetch(FetchError::TooSoon {
+                url,
+                last_attempt,
+                next_allowed,
+            })) => {
+                let utc = |t: &str| t.strip_suffix('Z').unwrap_or(t).to_owned();
+                eprintln!(
+                    "not fetched: {url} was last requested at {} UTC; allowed again at {} UTC",
+                    utc(&last_attempt),
+                    utc(&next_allowed)
+                );
                 ExitCode::FAILURE
             }
             Err(e) => return Err(e),

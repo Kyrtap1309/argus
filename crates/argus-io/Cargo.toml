@@ -22,5 +22,10 @@ thiserror.workspace = true
 toml.workspace = true
 ureq.workspace = true
 
+[features]
+# `argus_io::test_support`: the shared helper for tests that need the
+# downloaded data. Enabled only from dev-dependencies.
+test-support = []
+
 [dev-dependencies]
 tempfile.workspace = true

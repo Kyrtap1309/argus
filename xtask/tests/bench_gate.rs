@@ -2,29 +2,13 @@
 
 use std::path::PathBuf;
 
-use argus_io::data::{Manifest, locate, resolve_dir};
 use assert_cmd::Command;
-
-/// Whether the data the gate loads is present.
-///
-/// Prints `skipping: <reason>` and returns `false` if it is missing, unless
-/// `ARGUS_REQUIRE_DATA=1`, in which case it panics.
-fn data_present() -> bool {
-    match resolve_dir(None).and_then(|dir| locate(&dir, &Manifest::bundled())) {
-        Ok(_) => true,
-        Err(e) if std::env::var_os("ARGUS_REQUIRE_DATA").is_some_and(|v| v == "1") => {
-            panic!("ARGUS_REQUIRE_DATA=1 but data is missing: {e}")
-        }
-        Err(e) => {
-            println!("skipping: {e}");
-            false
-        }
-    }
-}
 
 #[test]
 fn quick_gate_writes_result() {
-    if !data_present() {
+    // Prints `skipping: <reason>` if the data is missing, or panics if
+    // `ARGUS_REQUIRE_DATA=1`.
+    if argus_io::test_support::data_files().is_none() {
         return;
     }
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bench-gate-quick.json");
