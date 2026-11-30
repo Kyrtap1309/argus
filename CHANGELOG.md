@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloaded data.
 - Validation page with the checks against published references.
 - Architecture decision record 0016: the performance gate result (40k
-  objects, 7 days, 79 s on 8 threads). Numerical truth propagation stays
+  objects, 7 days, 42 s on 8 threads). Numerical truth propagation stays
   the truth model for the whole population.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

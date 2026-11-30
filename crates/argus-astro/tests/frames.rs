@@ -2,6 +2,7 @@
 
 mod common;
 
+use approx::assert_abs_diff_eq;
 use argus_astro::{AstroError, Site};
 use argus_core::Epoch;
 use argus_core::frame::{Gcrf, Itrf, Teme};
@@ -9,7 +10,7 @@ use argus_core::state::State;
 use argus_core::units::{Deg, Km};
 use nalgebra::Vector3;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::{Config, RngSeed, TestRunner};
 
 /// Asserts every component of `got` is within `tol_km` of `want` and prints
 /// the residuals.
@@ -22,18 +23,16 @@ fn assert_close(label: &str, got: Vector3<f64>, want: Vector3<f64>, tol_km: f64)
         residual.z,
         residual.norm()
     );
-    for i in 0..3 {
-        assert!(
-            residual[i].abs() <= tol_km,
-            "{label} axis {i}: got {got:?}, want {want:?}"
-        );
-    }
+    assert_abs_diff_eq!(got, want, epsilon = tol_km);
 }
 
 /// Vallado, *Fundamentals of Astrodynamics and Applications*, Example 3-15
 /// (also Vallado et al. 2006, "Revisiting Spacetrack Report #3").
 #[test]
-#[allow(clippy::unreadable_literal)] // reference values, copied verbatim
+#[expect(
+    clippy::unreadable_literal,
+    reason = "reference values, copied verbatim"
+)]
 fn vallado_teme_to_gcrf_and_itrf() {
     let Some(env) = common::environment() else {
         return;
@@ -45,12 +44,15 @@ fn vallado_teme_to_gcrf_and_itrf() {
         Vector3::new(-4.746131487, 0.785818041, 5.531931288),
     );
 
+    // Residuals are about 1.6 m (GCRF) and 0.9 m (ITRF), from our EOP
+    // snapshot differing from Vallado's; 5 m still catches a dropped
+    // nutation or polar-motion term.
     let gcrf: State<Gcrf> = env.transform(&teme).unwrap();
     assert_close(
         "GCRF",
         gcrf.position_km,
         Vector3::new(5102.508958, 6123.011401, 6378.136928),
-        0.02,
+        0.005,
     );
 
     let itrf: State<Itrf> = env.transform(&teme).unwrap();
@@ -58,7 +60,7 @@ fn vallado_teme_to_gcrf_and_itrf() {
         "ITRF",
         itrf.position_km,
         Vector3::new(-1033.4793830, 7901.2952754, 6380.3565958),
-        0.02,
+        0.005,
     );
 }
 
@@ -68,26 +70,13 @@ fn overhead_target_has_90_deg_elevation() {
         return;
     };
     let epoch = Epoch::from_gregorian_utc_at_midnight(2024, 1, 1);
-    let site = Site {
-        name: "equator".to_owned(),
-        latitude: Deg(0.0),
-        longitude: Deg(0.0),
-        altitude: Km(0.0),
-    };
+    let site = Site::new("equator".to_owned(), Deg(0.0), Deg(0.0), Km(0.0)).unwrap();
     let target_itrf = State::<Itrf>::new(epoch, Vector3::new(7000.0, 0.0, 0.0), Vector3::zeros());
     let target: State<Gcrf> = env.transform(&target_itrf).unwrap();
 
     let look = env.look(&site, &target).unwrap();
-    assert!(
-        (look.elevation.0 - 90.0).abs() <= 1e-6,
-        "elevation {:?}",
-        look.elevation
-    );
-    assert!(
-        (look.range.0 - (7000.0 - 6378.137)).abs() <= 1e-3,
-        "range {:?}",
-        look.range
-    );
+    assert_abs_diff_eq!(look.elevation.0, 90.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(look.range.0, 7000.0 - 6378.137, epsilon = 1e-3);
 }
 
 #[test]
@@ -126,6 +115,8 @@ fn itrf_round_trip() {
     );
     let mut runner = TestRunner::new(Config {
         failure_persistence: None,
+        // Fixed, so a CI failure can be replayed.
+        rng_seed: RngSeed::Fixed(42),
         ..Config::with_cases(64)
     });
     runner
@@ -146,7 +137,7 @@ fn itrf_round_trip() {
 }
 
 #[test]
-fn gcrf_to_itrf_dcm_matches_state_transform() {
+fn gcrf_to_itrf_rotation_matches_state_transform() {
     let Some(env) = common::environment() else {
         return;
     };
@@ -157,18 +148,22 @@ fn gcrf_to_itrf_dcm_matches_state_transform() {
         Vector3::new(1.0, 5.0, 4.0),
     );
     let itrf: State<Itrf> = env.transform(&gcrf).unwrap();
-    let dcm = env.gcrf_to_itrf_dcm(epoch).unwrap();
-    assert!((dcm * gcrf.position_km - itrf.position_km).norm() <= 1e-9);
+    let to_itrf = env.gcrf_to_itrf(epoch).unwrap();
+    assert_abs_diff_eq!(
+        (to_itrf * gcrf.position()).km,
+        itrf.position_km,
+        epsilon = 1e-9
+    );
 
     let early = Epoch::from_gregorian_utc_at_midnight(1990, 1, 1);
     assert!(matches!(
-        env.gcrf_to_itrf_dcm(early),
+        env.gcrf_to_itrf(early),
         Err(AstroError::OutsideCoverage { .. })
     ));
 }
 
 #[test]
-fn unloadable_file_is_named_with_a_hint() {
+fn unloadable_file_is_named() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unloadable-data");
     std::fs::create_dir_all(&dir).unwrap();
     let junk = dir.join("earth-orientation-20261129T0000Z.bpc");
@@ -183,6 +178,4 @@ fn unloadable_file_is_named_with_a_hint() {
         "{err:?}"
     );
     assert!(text.contains(&junk.display().to_string()), "{text}");
-    assert!(text.contains("argus data verify"), "{text}");
-    assert!(text.contains("delete it"), "{text}");
 }

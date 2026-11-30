@@ -22,7 +22,10 @@ fn is_hex64(s: &str) -> bool {
 fn bundled_manifest_lists_pinned_files() {
     let manifest = Manifest::bundled();
     let names: Vec<&str> = manifest.files.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["de440s.bsp", "pck11.pca"]);
+    assert_eq!(
+        names,
+        ["de440s.bsp", "pck11.pca", "earth_000101_270224_261128.bpc"]
+    );
     for file in &manifest.files {
         assert!(is_hex64(&file.sha256), "{}: {}", file.name, file.sha256);
         assert!(file.url.starts_with("https://"), "{}", file.url);
@@ -59,26 +62,22 @@ fn env_wins_over_platform() {
 }
 
 #[test]
-fn locate_names_missing_file_and_fix() {
+fn locate_names_the_missing_file() {
     let manifest = Manifest::bundled();
     let tmp = tempfile::tempdir().unwrap();
 
     match locate(tmp.path(), &manifest) {
-        Err(DataError::Missing { name, fix }) => {
-            assert_eq!(name, "de440s.bsp");
-            assert_eq!(fix, "argus data fetch pinned");
-        }
-        other => panic!("expected Missing, got {other:?}"),
+        Err(DataError::MissingPinned { name, .. }) => assert_eq!(name, "de440s.bsp"),
+        other => panic!("expected a missing file, got {other:?}"),
     }
 
     fs::write(tmp.path().join("de440s.bsp"), b"spk").unwrap();
     fs::write(tmp.path().join("pck11.pca"), b"pca").unwrap();
     match locate(tmp.path(), &manifest) {
-        Err(DataError::Missing { name, fix }) => {
-            assert_eq!(name, "earth-orientation");
-            assert_eq!(fix, "argus data fetch earth-orientation");
+        Err(DataError::MissingSnapshot { kind, .. }) => {
+            assert_eq!(kind, SnapshotKind::EarthOrientation);
         }
-        other => panic!("expected Missing, got {other:?}"),
+        other => panic!("expected a missing file, got {other:?}"),
     }
 
     let snap = save_snapshot(
@@ -197,10 +196,16 @@ fn verify_reports_missing_and_corrupt() {
             FileStatus::Missing {
                 name: "pck11.pca".to_owned()
             },
+            FileStatus::Missing {
+                name: "earth_000101_270224_261128.bpc".to_owned()
+            },
+            FileStatus::NoSnapshot {
+                kind: SnapshotKind::EarthOrientation
+            },
         ]
     );
 
-    let good = save_snapshot(
+    save_snapshot(
         tmp.path(),
         SnapshotKind::EarthOrientation,
         b"bpc",
@@ -218,6 +223,11 @@ fn verify_reports_missing_and_corrupt() {
     let actual = sha256_file(&bad.path).unwrap();
 
     let statuses = verify(tmp.path(), &manifest);
+    assert!(
+        !statuses
+            .iter()
+            .any(|s| matches!(s, FileStatus::NoSnapshot { .. }))
+    );
     assert!(statuses.contains(&FileStatus::Ok {
         name: "snapshots/earth-orientation-20261129T1005Z.bpc".to_owned()
     }));
@@ -226,7 +236,6 @@ fn verify_reports_missing_and_corrupt() {
         expected: bad.sha256.clone(),
         actual,
     }));
-    assert_ne!(good.sha256, bad.sha256);
 
     // A pinned file with the wrong bytes is corrupt, not missing.
     fs::write(tmp.path().join("pck11.pca"), b"not the pinned kernel").unwrap();

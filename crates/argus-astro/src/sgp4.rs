@@ -84,9 +84,10 @@ fn sgp4_error(norad: NoradId, err: &impl std::fmt::Display) -> AstroError {
     }
 }
 
-/// Converts a UTC date-time to an [`Epoch`], keeping nanoseconds.
+/// Converts a UTC date-time to an [`Epoch`], keeping nanoseconds; `None` if
+/// hifitime rejects it (chrono's leap-second form `23:59:60.5` among others).
 fn utc_epoch(datetime: &NaiveDateTime) -> Option<Epoch> {
-    Some(Epoch::from_gregorian_utc(
+    Epoch::maybe_from_gregorian_utc(
         datetime.year(),
         u8::try_from(datetime.month()).ok()?,
         u8::try_from(datetime.day()).ok()?,
@@ -94,7 +95,8 @@ fn utc_epoch(datetime: &NaiveDateTime) -> Option<Epoch> {
         u8::try_from(datetime.minute()).ok()?,
         u8::try_from(datetime.second()).ok()?,
         datetime.nanosecond(),
-    ))
+    )
+    .ok()
 }
 
 #[cfg(test)]
@@ -113,5 +115,15 @@ mod tests {
             epoch.to_gregorian_utc(),
             (2024, 3, 1, 12, 34, 56, 123_456_789)
         );
+    }
+
+    #[test]
+    fn leap_second_is_rejected_not_a_panic() {
+        // chrono stores 23:59:60.5 as second 59 with 1.5e9 ns.
+        let datetime = NaiveDate::from_ymd_opt(2016, 12, 31)
+            .unwrap()
+            .and_hms_nano_opt(23, 59, 59, 1_500_000_000)
+            .unwrap();
+        assert_eq!(utc_epoch(&datetime), None);
     }
 }

@@ -1,5 +1,6 @@
 //! OMM catalog loading.
 
+use approx::assert_abs_diff_eq;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,7 @@ fn sample_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/celestrak-sample.json")
 }
 
-/// One OMM object in `CelesTrak` style with the given NORAD id, epoch and mean anomaly.
+/// One OMM object in CelesTrak style with the given NORAD id, epoch and mean anomaly.
 fn omm(norad: &str, epoch: &str, mean_anomaly: &str) -> String {
     format!(
         r#"{{"OBJECT_NAME":"ISS (ZARYA)","OBJECT_ID":"1998-067A","EPOCH":"{epoch}",
@@ -58,7 +59,7 @@ fn duplicates_keep_latest_epoch() {
     assert_eq!(ids, [5, 25544]);
     let iss = &catalog.elements[1];
     assert_eq!(iss.datetime.to_string(), "2026-11-29 12:00:00");
-    assert!((iss.mean_anomaly - 20.0).abs() < f64::EPSILON);
+    assert_abs_diff_eq!(iss.mean_anomaly, 20.0);
 }
 
 #[test]
@@ -104,8 +105,8 @@ fn string_numbers_are_accepted() {
     assert_eq!(catalog.elements.len(), 1);
     let iss = &catalog.elements[0];
     assert_eq!(iss.norad_id, 25544);
-    assert!((iss.mean_motion - 15.5).abs() < 1e-12);
-    assert!((iss.inclination - 51.6).abs() < 1e-12);
+    assert_abs_diff_eq!(iss.mean_motion, 15.5, epsilon = 1e-12);
+    assert_abs_diff_eq!(iss.inclination, 51.6, epsilon = 1e-12);
 }
 
 #[test]

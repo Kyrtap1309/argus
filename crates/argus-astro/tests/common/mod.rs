@@ -7,7 +7,7 @@ use argus_astro::Environment;
 /// Returns `None` after printing `skipping: <reason>` if the data is missing,
 /// unless `ARGUS_REQUIRE_DATA=1`, in which case it panics (see
 /// [`argus_io::test_support::data_files`]).
-pub fn environment() -> Option<Environment> {
+pub(crate) fn environment() -> Option<Environment> {
     let (_, files) = argus_io::test_support::data_files()?;
     match Environment::load(&files.de440s, &files.pck, &files.earth_orientation) {
         Ok(env) => Some(env),

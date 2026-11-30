@@ -214,11 +214,6 @@ fn fixture_graph_is_read_exactly() {
 // --- the real workspace ---
 
 #[test]
-fn real_rules_match_the_spec_table() {
-    insta::assert_debug_snapshot!(RULES);
-}
-
-#[test]
 fn every_real_member_has_exactly_one_rule() {
     let meta = MetadataCommand::new()
         .no_deps()

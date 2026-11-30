@@ -1,6 +1,6 @@
 [package]
 name = "argus-core"
-description = "Domain types, time and units, and the core traits of Argus."
+description = "Domain types, time and units shared by the Argus crates."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,3 +14,6 @@ workspace = true
 [dependencies]
 hifitime.workspace = true
 nalgebra.workspace = true
+
+[dev-dependencies]
+approx.workspace = true

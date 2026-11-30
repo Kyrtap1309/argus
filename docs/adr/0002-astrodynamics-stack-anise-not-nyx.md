@@ -1,6 +1,7 @@
 # 0002. Astrodynamics stack: ANISE + sgp4 + hifitime, not nyx-space
 
-- **Status:** accepted
+- **Status:** accepted; the integrator choice is superseded by
+  [0012](0012-integrator.md)
 - **Date:** 2026-11-27
 
 ## Context

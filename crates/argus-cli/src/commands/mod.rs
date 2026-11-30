@@ -1,9 +1,9 @@
 //! The subcommands of `argus` and what they share.
 
-pub mod data;
-pub mod propagate;
+pub(crate) mod data;
+pub(crate) mod propagate;
 
-use std::io::Write;
+use std::io::{BufWriter, StdoutLock, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,22 +13,30 @@ use crate::error::CliError;
 
 /// The subcommands of `argus`.
 #[derive(Debug, Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Fetch and verify reference data and catalog snapshots.
     Data(data::DataArgs),
     /// Propagate one catalog object and print its GCRF positions.
+    ///
+    /// Prints one row every `--step` seconds from `--from` to `--to`
+    /// inclusive; with `--site`, also the azimuth, elevation and range from
+    /// that site.
+    #[command(after_help = "Examples:
+  argus propagate --norad 25544 --from 2026-11-29T10:00:00Z --to 2026-11-29T11:00:00Z
+  argus propagate --norad 25544 --from 2026-11-29T10:00:00Z --to 2026-11-29T11:00:00Z \\
+    --step 300 --site 52.23,21.01,0.1 --model truth")]
     Propagate(propagate::PropagateArgs),
 }
 
 /// The options given before (or after) any subcommand.
 #[derive(Debug, Clone, Copy)]
-pub struct Global<'a> {
+pub(crate) struct Global<'a> {
     /// `--data-dir`, if given.
-    pub data_dir: Option<&'a Path>,
-    /// `-q`: suppress per-file success lines.
-    pub quiet: bool,
+    pub(crate) data_dir: Option<&'a Path>,
+    /// `-q`: suppress informational lines.
+    pub(crate) quiet: bool,
     /// `-v`: report the data directory in use on stderr.
-    pub verbose: bool,
+    pub(crate) verbose: bool,
 }
 
 impl Global<'_> {
@@ -38,7 +46,7 @@ impl Global<'_> {
     /// # Errors
     ///
     /// [`CliError::Data`] if none can be determined.
-    pub fn data_dir(&self) -> Result<PathBuf, CliError> {
+    pub(crate) fn data_dir(&self) -> Result<PathBuf, CliError> {
         let dir = argus_io::data::resolve_dir(self.data_dir)?;
         if self.verbose {
             eprintln!("data directory {}", dir.display());
@@ -53,20 +61,21 @@ impl Global<'_> {
 /// # Errors
 ///
 /// Any [`CliError`] of the command.
-pub fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, CliError> {
+pub(crate) fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, CliError> {
     match command {
         Command::Data(args) => data::run(args, global),
         Command::Propagate(args) => propagate::run(args, global),
     }
 }
 
-/// Standard output, with write failures as [`CliError::Output`].
-pub struct Out(std::io::StdoutLock<'static>);
+/// Buffered standard output, with write failures as [`CliError::Output`].
+/// Callers must [`flush`](Self::flush) so a late write error is reported.
+pub(crate) struct Out(BufWriter<StdoutLock<'static>>);
 
 impl Out {
-    /// The locked standard output.
-    pub fn new() -> Self {
-        Self(std::io::stdout().lock())
+    /// The locked, buffered standard output.
+    pub(crate) fn new() -> Self {
+        Self(BufWriter::new(std::io::stdout().lock()))
     }
 
     /// Writes `line` and a newline.
@@ -74,7 +83,7 @@ impl Out {
     /// # Errors
     ///
     /// [`CliError::Output`] if standard output cannot be written.
-    pub fn line(&mut self, line: impl std::fmt::Display) -> Result<(), CliError> {
+    pub(crate) fn line(&mut self, line: impl std::fmt::Display) -> Result<(), CliError> {
         writeln!(self.0, "{line}").map_err(CliError::Output)
     }
 
@@ -83,7 +92,7 @@ impl Out {
     /// # Errors
     ///
     /// [`CliError::Output`] if standard output cannot be written.
-    pub fn flush(&mut self) -> Result<(), CliError> {
+    pub(crate) fn flush(&mut self) -> Result<(), CliError> {
         self.0.flush().map_err(CliError::Output)
     }
 }

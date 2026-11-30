@@ -1,13 +1,12 @@
 //! Loading of OMM (CCSDS Orbit Mean-Elements Message) catalogs in JSON.
 //!
-//! A catalog file is one JSON array of OMM objects, as written by `CelesTrak` and
+//! A catalog file is one JSON array of OMM objects, as written by CelesTrak and
 //! Space-Track. Numbers may be JSON numbers or strings (Space-Track's style).
 
-use std::fs::File;
-use std::io::BufReader;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::data::{DataError, sha256_file};
+use crate::data::sha256_bytes;
 
 /// A loaded catalog.
 #[derive(Debug, Clone)]
@@ -24,7 +23,7 @@ pub struct Catalog {
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
     /// The file cannot be opened or read.
-    #[error("{}: {source}", path.display())]
+    #[error("cannot read catalog {}", path.display())]
     Io {
         /// The catalog file.
         path: PathBuf,
@@ -55,32 +54,33 @@ pub enum CatalogError {
 /// [`CatalogError::Io`] if the file cannot be read, [`CatalogError::Parse`]
 /// if it is not a JSON array of OMM objects.
 pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
-    let io_error = |source| CatalogError::Io {
+    let bytes = fs::read(path).map_err(|source| CatalogError::Io {
         path: path.to_path_buf(),
         source,
-    };
-    let file = File::open(path).map_err(io_error)?;
-    let mut elements: Vec<sgp4::Elements> =
-        serde_json::from_reader(BufReader::new(file)).map_err(|e| {
-            if e.is_io() {
-                io_error(e.into())
-            } else {
-                // The position is in `line` and `column`; drop serde_json's copy.
-                let full = e.to_string();
-                let position = format!(" at line {} column {}", e.line(), e.column());
-                let message = full.strip_suffix(&position).unwrap_or(&full).to_owned();
-                CatalogError::Parse {
-                    path: path.to_path_buf(),
-                    line: e.line(),
-                    column: e.column(),
-                    message,
-                }
-            }
-        })?;
-    let sha256 = sha256_file(path).map_err(|e| match e {
-        DataError::Io { source, .. } => io_error(source),
-        other => io_error(std::io::Error::other(other.to_string())),
     })?;
+    parse(&bytes, path)
+}
+
+/// Parses an OMM JSON catalog held in memory, as [`load`] does; `path` only
+/// names it in errors and in [`Catalog::path`].
+///
+/// # Errors
+///
+/// [`CatalogError::Parse`] if `bytes` is not a JSON array of OMM objects.
+pub fn parse(bytes: &[u8], path: &Path) -> Result<Catalog, CatalogError> {
+    let mut elements: Vec<sgp4::Elements> = serde_json::from_slice(bytes).map_err(|e| {
+        // The position is in `line` and `column`; drop serde_json's copy.
+        let full = e.to_string();
+        let position = format!(" at line {} column {}", e.line(), e.column());
+        let message = full.strip_suffix(&position).unwrap_or(&full).to_owned();
+        CatalogError::Parse {
+            path: path.to_path_buf(),
+            line: e.line(),
+            column: e.column(),
+            message,
+        }
+    })?;
+    let sha256 = sha256_bytes(bytes);
 
     // Latest epoch first within each id, so `dedup_by_key` keeps it.
     elements.sort_by(|a, b| {

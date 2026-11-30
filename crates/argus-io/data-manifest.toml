@@ -1,4 +1,4 @@
-# Pinned data files (ADR 0011). Each is fetched once and checked by SHA-256.
+# Pinned data files (ADR 0008). Each is fetched once and checked by SHA-256.
 
 [[files]]
 name = "de440s.bsp"
@@ -11,3 +11,11 @@ name = "pck11.pca"
 url = "https://public-data.nyxspace.com/anise/v0.10/pck11.pca"
 sha256 = "d585b8a04717d8a25195dc6357066a1de125a9cb300c1e224582fd9e443303e3"
 size = 37806
+
+# NAIF replaces earth_000101_*.bpc in place, so tests use this frozen copy of
+# the 2026-11-29 file; runs use the latest earth-orientation snapshot.
+[[files]]
+name = "earth_000101_270224_261128.bpc"
+url = "https://github.com/Kyrtap1309/argus/releases/download/data-eop-20261129/earth_000101_270224_261128.bpc"
+sha256 = "4ea96f6da71999dafb845cdf52dc52f825d79e7299933993add87af245e30547"
+size = 5171200

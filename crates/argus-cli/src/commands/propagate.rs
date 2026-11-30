@@ -1,50 +1,65 @@
 //! `argus propagate`: one catalog object's GCRF positions over a window.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use argus_astro::numerical::{Body, Dop853, EnvTable, ForceModel, NumericalPropagator};
+use argus_astro::numerical::{Body, EnvTable, NumericalPropagator};
 use argus_astro::{Environment, Look, Sgp4, Site};
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::state::State;
 use argus_core::units::{Deg, Km};
 use argus_core::{Duration, Epoch};
+use argus_io::catalog::Catalog;
 use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate};
 use clap::{Args, ValueEnum};
 
 use super::{Global, Out};
 use crate::error::CliError;
 
-/// The catalog used when there is neither `--catalog` nor a snapshot,
-/// relative to the current directory.
-const SAMPLE_CATALOG: &str = "assets/catalog/celestrak-sample.json";
+/// The catalog used when there is neither `--catalog` nor a snapshot: the
+/// 100-object CelesTrak sample, built into the binary.
+const SAMPLE_CATALOG: &[u8] = include_bytes!("../../../../assets/catalog/celestrak-sample.json");
+/// How the bundled sample is named in messages.
+const SAMPLE_NAME: &str = "the bundled 100-object sample";
+
+/// Days from the element epoch beyond which SGP4 results are flagged:
+/// LEO, where drag dominates the error, and everything else.
+const STALE_DAYS_LEO: f64 = 30.0;
+const STALE_DAYS_OTHER: f64 = 90.0;
+/// Mean motion above which an orbit counts as LEO (rev/day).
+const LEO_MIN_REV_PER_DAY: f64 = 11.25;
+/// Below this geocentric radius the object has re-entered (km).
+const REENTRY_RADIUS_KM: f64 = 6378.137 + 100.0;
 
 /// The most rows one run prints.
 const MAX_ROWS: u32 = 1_000_000;
 
 /// `argus propagate …`.
-///
-/// Prints a table of GCRF positions (km) from `--from` to `--to`
-/// inclusive, every `--step` seconds; with `--site`, also the azimuth,
-/// elevation and range from that site.
 #[derive(Debug, Args)]
-pub struct PropagateArgs {
-    /// The object's NORAD catalog number.
-    #[arg(long, value_name = "ID")]
+pub(crate) struct PropagateArgs {
+    /// The object's NORAD catalog number (25544 is the ISS).
+    #[arg(long, value_name = "ID", value_parser = parse_norad, allow_hyphen_values = true)]
     norad: u64,
     /// An OMM JSON catalog [default: the latest Space-Track snapshot, else
-    /// the latest `CelesTrak` snapshot, else `assets/catalog/celestrak-sample.json`].
+    /// the latest CelesTrak snapshot, else a bundled 100-object sample].
     #[arg(long, value_name = "PATH")]
-    catalog: Option<PathBuf>,
-    /// The first output time (UTC, ISO 8601, e.g. `2026-11-29T10:00:00Z`).
+    catalog: Option<std::path::PathBuf>,
+    /// The first output time, ISO 8601: `2026-11-29T10:00:00Z`, `2026-11-29`
+    /// (midnight) or with an offset such as `+02:00`; no zone means UTC.
     #[arg(long, value_name = "UTC", value_parser = parse_utc)]
     from: Epoch,
     /// The last output time (UTC, ISO 8601); not before `--from`.
     #[arg(long, value_name = "UTC", value_parser = parse_utc)]
     to: Epoch,
     /// The output interval in seconds.
-    #[arg(long, value_name = "SECS", default_value = "60", value_parser = parse_step)]
+    #[arg(
+        long,
+        value_name = "SECS",
+        default_value = "60",
+        value_parser = parse_step,
+        allow_hyphen_values = true
+    )]
     step: f64,
     /// Add look angles from a ground site: geodetic latitude and longitude
     /// in degrees, height above the ellipsoid in km.
@@ -53,6 +68,24 @@ pub struct PropagateArgs {
     /// The propagation model.
     #[arg(long, value_enum, default_value_t = Model::Sgp4)]
     model: Model,
+    /// The output format; `csv` and `json` (one object per line) also
+    /// carry the velocity.
+    #[arg(long, value_enum, default_value_t = Format::Table)]
+    format: Format,
+    /// Do not warn when the window is far from the element epoch.
+    #[arg(long)]
+    allow_stale: bool,
+}
+
+/// How the rows are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    /// Aligned columns for reading.
+    Table,
+    /// Comma-separated values with a header line.
+    Csv,
+    /// JSON Lines: one object per row.
+    Json,
 }
 
 /// How the object is propagated.
@@ -70,33 +103,40 @@ enum Model {
 /// # Errors
 ///
 /// [`CliError::Usage`] for an empty or oversized window,
-/// [`CliError::NoCatalog`], [`CliError::Catalog`] or
-/// [`CliError::UnknownNorad`] if the object cannot be found,
-/// [`CliError::Data`] naming a missing data file and its fetch command, and
+/// [`CliError::Catalog`] or [`CliError::UnknownNorad`] if the object cannot
+/// be found, [`CliError::Data`] naming a missing data file,
+/// [`CliError::Reentered`] if a state is below 100 km, and
 /// [`CliError::Astro`] if SGP4 rejects the object or propagation fails.
-pub fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
+pub(crate) fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
     let times = output_times(args.from, args.to, args.step)?;
     let dir = global.data_dir()?;
-    let catalog_path = match &args.catalog {
-        Some(path) => path.clone(),
-        None => default_catalog(&dir)?,
+    let catalog = match &args.catalog {
+        Some(path) => argus_io::catalog::load(path)?,
+        None => default_catalog(&dir, global.quiet)?,
     };
-    if !global.quiet {
-        eprintln!("catalog {}", catalog_path.display());
-    }
-    let catalog = argus_io::catalog::load(&catalog_path)?;
     let elements = catalog
         .elements
         .iter()
         .find(|e| e.norad_id == args.norad)
         .ok_or_else(|| CliError::UnknownNorad {
             norad: args.norad,
-            catalog: catalog_path.clone(),
+            catalog: catalog.path.clone(),
         })?;
 
     // SGP4 runs before the data is loaded, so a rejected object is reported
     // as such even without a data directory.
     let sgp4 = Sgp4::new(elements)?;
+    if !global.quiet {
+        eprintln!(
+            "catalog {}; NORAD {} elements from {}",
+            catalog.path.display(),
+            args.norad,
+            utc(sgp4.epoch())
+        );
+    }
+    if !args.allow_stale {
+        warn_if_stale(sgp4.epoch(), elements.mean_motion, args.from, args.to);
+    }
     let teme: Vec<State<Teme>> = match args.model {
         Model::Sgp4 => times
             .iter()
@@ -115,14 +155,20 @@ pub fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliErro
         Model::Sgp4 => gcrf,
         Model::Truth => {
             let table = EnvTable::sample(&env, args.from, args.to)?;
-            let propagator = NumericalPropagator {
-                model: ForceModel::truth(),
-                integrator: Dop853::default(),
-            };
+            let propagator = NumericalPropagator::truth();
             let body = Body::from_bstar(elements.drag_term);
             propagator.propagate(&table, &gcrf[0], &body, &times)?
         }
     };
+    if let Some(low) = states
+        .iter()
+        .find(|s| s.position_km.norm() < REENTRY_RADIUS_KM)
+    {
+        return Err(CliError::Reentered {
+            norad: args.norad,
+            at: utc(low.epoch),
+        });
+    }
     let looks: Option<Vec<Look>> = args
         .site
         .as_ref()
@@ -130,7 +176,12 @@ pub fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliErro
         .transpose()?;
 
     let mut out = Out::new();
-    print_table(&mut out, &states, looks.as_deref())?;
+    match args.format {
+        Format::Table => print_table(&mut out, &states, looks.as_deref())?,
+        Format::Csv | Format::Json => {
+            print_records(&mut out, args.format, &states, looks.as_deref())?;
+        }
+    }
     out.flush()?;
     Ok(ExitCode::SUCCESS)
 }
@@ -151,39 +202,63 @@ fn output_times(from: Epoch, to: Epoch, step: f64) -> Result<Vec<Epoch>, CliErro
             "`--from` to `--to` at `--step {step}` gives more than {MAX_ROWS} rows; use a larger step"
         )));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`intervals` is non-negative and below MAX_ROWS"
+    )]
     let count = intervals.floor() as u64 + 1;
     Ok((0..count)
         .map(|k| {
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "at most MAX_ROWS rows")]
             let offset = Duration::from_seconds(step * k as f64);
             from + offset
         })
         .collect())
 }
 
-/// The latest Space-Track snapshot, else the latest `CelesTrak` snapshot,
-/// else the bundled sample in the current directory.
+/// The latest Space-Track snapshot, else the latest CelesTrak snapshot,
+/// else the bundled sample (with a warning unless `quiet`).
 ///
 /// Space-Track is preferred whatever the stamps, because it is the complete
-/// catalog and `CelesTrak`'s groups are a subset of it.
-fn default_catalog(dir: &Path) -> Result<PathBuf, CliError> {
+/// catalog and CelesTrak's groups are a subset of it.
+fn default_catalog(dir: &Path, quiet: bool) -> Result<Catalog, CliError> {
     for kind in [
         SnapshotKind::CatalogSpaceTrack,
         SnapshotKind::CatalogCelestrak,
     ] {
         if let Some(snapshot) = latest_snapshot(dir, kind)? {
-            return Ok(snapshot.path);
+            return Ok(argus_io::catalog::load(&snapshot.path)?);
         }
     }
-    let sample = PathBuf::from(SAMPLE_CATALOG);
-    if sample.is_file() {
-        Ok(sample)
+    if !quiet {
+        eprintln!(
+            "warning: no catalog snapshot in {}; using {SAMPLE_NAME} (run `argus data fetch \
+             catalog` for the full catalog)",
+            dir.join("snapshots").display()
+        );
+    }
+    Ok(argus_io::catalog::parse(
+        SAMPLE_CATALOG,
+        Path::new(SAMPLE_NAME),
+    )?)
+}
+
+/// Warns on stderr when `from`..`to` lies far from the element epoch, where
+/// SGP4's error grows to kilometres and beyond.
+fn warn_if_stale(epoch: Epoch, rev_per_day: f64, from: Epoch, to: Epoch) {
+    let limit = if rev_per_day > LEO_MIN_REV_PER_DAY {
+        STALE_DAYS_LEO
     } else {
-        Err(CliError::NoCatalog {
-            snapshots: dir.join("snapshots"),
-            sample,
-        })
+        STALE_DAYS_OTHER
+    };
+    let days = (from - epoch).abs().max((to - epoch).abs()).to_seconds() / 86_400.0;
+    if days > limit {
+        eprintln!(
+            "warning: the window reaches {days:.0} days from the element epoch {}; SGP4 is \
+             not accurate that far out (fetch a newer catalog, or pass --allow-stale)",
+            utc(epoch)
+        );
     }
 }
 
@@ -221,6 +296,56 @@ fn print_table(
     Ok(())
 }
 
+/// Writes one CSV line or JSON object per state, with velocity and full
+/// precision (mm, µm/s).
+fn print_records(
+    out: &mut Out,
+    format: Format,
+    states: &[State<Gcrf>],
+    looks: Option<&[Look]>,
+) -> Result<(), CliError> {
+    let mut names = vec![
+        "time_utc", "x_km", "y_km", "z_km", "vx_km_s", "vy_km_s", "vz_km_s",
+    ];
+    if looks.is_some() {
+        names.extend(["az_deg", "el_deg", "range_km"]);
+    }
+    if format == Format::Csv {
+        out.line(names.join(","))?;
+    }
+    for (i, s) in states.iter().enumerate() {
+        let (r, v) = (s.position_km, s.velocity_km_s);
+        let mut values = vec![
+            format!("{:.6}", r.x),
+            format!("{:.6}", r.y),
+            format!("{:.6}", r.z),
+            format!("{:.9}", v.x),
+            format!("{:.9}", v.y),
+            format!("{:.9}", v.z),
+        ];
+        if let Some(l) = looks.and_then(|l| l.get(i)) {
+            values.extend([
+                format!("{:.6}", l.azimuth.0),
+                format!("{:.6}", l.elevation.0),
+                format!("{:.6}", l.range.0),
+            ]);
+        }
+        let time = utc(s.epoch);
+        let line = if format == Format::Csv {
+            format!("{time},{}", values.join(","))
+        } else {
+            let fields: Vec<String> = names[1..]
+                .iter()
+                .zip(&values)
+                .map(|(name, value)| format!("\"{name}\":{value}"))
+                .collect();
+            format!("{{\"time_utc\":\"{time}\",{}}}", fields.join(","))
+        };
+        out.line(line)?;
+    }
+    Ok(())
+}
+
 /// `epoch` as `YYYY-MM-DDTHH:MM:SS.sssZ` (UTC, milliseconds truncated).
 fn utc(epoch: Epoch) -> String {
     let (y, mo, d, h, mi, s, ns) = epoch.to_gregorian_utc();
@@ -230,17 +355,26 @@ fn utc(epoch: Epoch) -> String {
     )
 }
 
-/// Parses an ISO 8601 UTC time.
+/// Parses an ISO 8601 time.
 fn parse_utc(text: &str) -> Result<Epoch, String> {
-    Epoch::from_str(text)
-        .map_err(|e| format!("expected an ISO 8601 UTC time like 2026-11-29T10:00:00Z ({e})"))
+    Epoch::from_str(text).map_err(|_| {
+        "expected an ISO 8601 time such as 2026-11-29T10:00:00Z or 2026-11-29, with a valid \
+         date and time"
+            .to_owned()
+    })
+}
+
+/// Parses a NORAD catalog number.
+fn parse_norad(text: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|_| "expected a NORAD catalog number, such as 25544 for the ISS".to_owned())
 }
 
 /// Parses a positive, finite number of seconds.
 fn parse_step(text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
         Ok(step) if step.is_finite() && step > 0.0 => Ok(step),
-        _ => Err("expected a positive number of seconds".to_owned()),
+        _ => Err("expected a positive number of seconds, such as 60".to_owned()),
     }
 }
 
@@ -260,15 +394,7 @@ fn parse_site(text: &str) -> Result<Site, String> {
     let [latitude, longitude, altitude] = parts[..] else {
         return Err(expected());
     };
-    if !(-90.0..=90.0).contains(&latitude) || !longitude.is_finite() || !altitude.is_finite() {
-        return Err(expected());
-    }
-    Ok(Site {
-        name: "site".to_owned(),
-        latitude: Deg(latitude),
-        longitude: Deg(longitude),
-        altitude: Km(altitude),
-    })
+    Site::new("site", Deg(latitude), Deg(longitude), Km(altitude)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -293,7 +419,11 @@ mod tests {
     #[test]
     fn site_accepts_negative_values() {
         let site = parse_site("-33.9,-18.4,0.05").unwrap();
-        assert_eq!((site.latitude, site.longitude), (Deg(-33.9), Deg(-18.4)));
+        assert_eq!(
+            (site.latitude(), site.longitude()),
+            (Deg(-33.9), Deg(-18.4))
+        );
+        assert!(parse_site("0,400,0").is_err());
         assert!(parse_site("1,2").is_err());
         assert!(parse_site("91,0,0").is_err());
     }

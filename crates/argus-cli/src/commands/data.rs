@@ -5,8 +5,9 @@ use std::process::ExitCode;
 
 use argus_core::Epoch;
 use argus_io::data::{
-    FetchError, FileStatus, Manifest, Snapshot, SpaceTrackCredentials, UreqHttp, fetch_celestrak,
-    fetch_earth_orientation, fetch_pinned, fetch_spacetrack, verify,
+    FetchError, FileStatus, Http, HttpError, HttpResponse, Manifest, Snapshot, SnapshotKind,
+    SpaceTrackCredentials, UreqHttp, fetch_celestrak, fetch_earth_orientation, fetch_pinned,
+    fetch_spacetrack, latest_snapshot, verify,
 };
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -15,7 +16,7 @@ use crate::error::CliError;
 
 /// `argus data …`.
 #[derive(Debug, Args)]
-pub struct DataArgs {
+pub(crate) struct DataArgs {
     #[command(subcommand)]
     command: DataCommand,
 }
@@ -47,7 +48,7 @@ enum FetchTarget {
 /// A provider of GP elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CatalogSource {
-    /// `CelesTrak` GP groups (at most once per 2 h per group).
+    /// CelesTrak GP groups (at most once per 2 h per group).
     Celestrak,
     /// Space-Track GP query (at most once per hour; needs credentials).
     Spacetrack,
@@ -57,60 +58,67 @@ enum CatalogSource {
 ///
 /// # Errors
 ///
-/// Any [`CliError`] other than a download refused as too soon, which is
-/// reported on stderr with exit code 1.
-pub fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
+/// Any [`CliError`] of the command. A fetch refused as too soon is not an
+/// error while a snapshot of that kind exists: it is reported as up to date.
+pub(crate) fn run(args: &DataArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
     let dir = global.data_dir()?;
     let mut out = Out::new();
     let code = match &args.command {
         DataCommand::Verify => run_verify(&dir, &mut out, global.quiet)?,
-        DataCommand::Fetch(target) => match run_fetch(target, &dir, &mut out, global.quiet) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(CliError::Fetch(FetchError::TooSoon {
-                url,
-                last_attempt,
-                next_allowed,
-            })) => {
-                let utc = |t: &str| t.strip_suffix('Z').unwrap_or(t).to_owned();
-                eprintln!(
-                    "not fetched: {url} was last requested at {} UTC; allowed again at {} UTC",
-                    utc(&last_attempt),
-                    utc(&next_allowed)
-                );
-                ExitCode::FAILURE
-            }
-            Err(e) => return Err(e),
-        },
+        DataCommand::Fetch(target) => {
+            run_fetch(target, &dir, &mut out, global.quiet)?;
+            ExitCode::SUCCESS
+        }
     };
     out.flush()?;
     Ok(code)
 }
 
-/// Prints one line per file; failure unless every file is ok.
+/// Prints one line per file, with the command that fixes each problem;
+/// failure unless every file is ok.
 fn run_verify(dir: &Path, out: &mut Out, quiet: bool) -> Result<ExitCode, CliError> {
+    if !dir.is_dir() {
+        return Err(CliError::NoDataDir(dir.to_path_buf()));
+    }
     let mut all_ok = true;
     for status in verify(dir, &Manifest::bundled()) {
-        match status {
+        let line = match status {
             FileStatus::Ok { name } => {
                 if !quiet {
                     out.line(format_args!("ok {name}"))?;
                 }
+                continue;
             }
             FileStatus::Missing { name } => {
-                all_ok = false;
-                out.line(format_args!("missing {name}"))?;
+                format!("missing {name} (run `argus data fetch pinned`)")
             }
+            FileStatus::NoSnapshot { kind } => format!(
+                "missing {} snapshot (run `argus data fetch earth-orientation`)",
+                kind.label()
+            ),
             FileStatus::Corrupt {
                 name,
                 expected,
                 actual,
-            } => {
-                all_ok = false;
-                out.line(format_args!(
-                    "corrupt {name} (expected {expected}, got {actual})"
-                ))?;
-            }
+            } => format!("corrupt {name} (expected SHA-256 {expected}, got {actual})"),
+            FileStatus::Unreadable { name, reason } => format!("unreadable {name} ({reason})"),
+        };
+        if all_ok {
+            eprintln!("data directory {}", dir.display());
         }
+        all_ok = false;
+        out.line(line)?;
+    }
+    if !quiet
+        && SnapshotKind::ALL
+            .iter()
+            .filter(|k| **k != SnapshotKind::EarthOrientation)
+            .all(|k| matches!(latest_snapshot(dir, *k), Ok(None)))
+    {
+        eprintln!(
+            "note: no catalog snapshot; `argus propagate` uses the bundled sample (run `argus \
+             data fetch catalog` for the full catalog)"
+        );
     }
     Ok(if all_ok {
         ExitCode::SUCCESS
@@ -123,7 +131,7 @@ fn run_fetch(target: &FetchTarget, dir: &Path, out: &mut Out, quiet: bool) -> Re
     match target {
         FetchTarget::Pinned => {
             let manifest = Manifest::bundled();
-            let fetched = fetch_pinned(&UreqHttp::new(), dir, &manifest)?;
+            let fetched = fetch_pinned(&Announced::new(quiet), dir, &manifest)?;
             if !quiet {
                 for file in &manifest.files {
                     let state = if fetched.contains(&file.name) {
@@ -137,9 +145,8 @@ fn run_fetch(target: &FetchTarget, dir: &Path, out: &mut Out, quiet: bool) -> Re
             Ok(())
         }
         FetchTarget::EarthOrientation => {
-            let now = now()?;
-            let snapshot = fetch_earth_orientation(&UreqHttp::new(), dir, now)?;
-            print_snapshot(out, &snapshot, quiet)
+            let fetched = fetch_earth_orientation(&Announced::new(quiet), dir, now()?);
+            report(out, dir, SnapshotKind::EarthOrientation, fetched, quiet)
         }
         FetchTarget::Catalog { source } => {
             let creds = SpaceTrackCredentials::from_env();
@@ -148,23 +155,91 @@ fn run_fetch(target: &FetchTarget, dir: &Path, out: &mut Out, quiet: bool) -> Re
             } else {
                 CatalogSource::Celestrak
             });
-            let snapshot = match source {
-                CatalogSource::Celestrak => fetch_celestrak(&UreqHttp::new(), dir, now()?)?,
+            let (kind, fetched) = match source {
+                CatalogSource::Celestrak => (
+                    SnapshotKind::CatalogCelestrak,
+                    fetch_celestrak(&Announced::new(quiet), dir, now()?),
+                ),
                 CatalogSource::Spacetrack => {
                     let creds = creds.ok_or(CliError::MissingCredentials)?;
-                    fetch_spacetrack(&UreqHttp::new(), dir, &creds, now()?)?
+                    (
+                        SnapshotKind::CatalogSpaceTrack,
+                        fetch_spacetrack(&Announced::new(quiet), dir, &creds, now()?),
+                    )
                 }
             };
-            print_snapshot(out, &snapshot, quiet)
+            report(out, dir, kind, fetched, quiet)
         }
     }
 }
 
-fn print_snapshot(out: &mut Out, snapshot: &Snapshot, quiet: bool) -> Result<(), CliError> {
-    if quiet {
-        return Ok(());
+/// Prints the new snapshot, or the existing one of `kind` when the provider
+/// may not be asked yet.
+fn report(
+    out: &mut Out,
+    dir: &Path,
+    kind: SnapshotKind,
+    fetched: Result<Snapshot, FetchError>,
+    quiet: bool,
+) -> Result<(), CliError> {
+    let line = match fetched {
+        Ok(snapshot) => format!("snapshot {}", snapshot.path.display()),
+        Err(FetchError::TooSoon {
+            url,
+            last_attempt,
+            next_allowed,
+        }) => match latest_snapshot(dir, kind)? {
+            Some(existing) => format!(
+                "up to date {} (next fetch allowed at {next_allowed})",
+                existing.path.display()
+            ),
+            None => {
+                return Err(FetchError::TooSoon {
+                    url,
+                    last_attempt,
+                    next_allowed,
+                }
+                .into());
+            }
+        },
+        Err(e) => return Err(e.into()),
+    };
+    if !quiet {
+        out.line(line)?;
     }
-    out.line(format_args!("snapshot {}", snapshot.path.display()))
+    Ok(())
+}
+
+/// The HTTP client, announcing each request on stderr unless quiet: a
+/// 32 MB kernel can take a while, and silence looks like a hang.
+struct Announced {
+    http: UreqHttp,
+    quiet: bool,
+}
+
+impl Announced {
+    fn new(quiet: bool) -> Self {
+        Self {
+            http: UreqHttp::new(),
+            quiet,
+        }
+    }
+}
+
+impl Http for Announced {
+    fn get(&self, url: &str) -> Result<HttpResponse, HttpError> {
+        if !self.quiet {
+            eprintln!("downloading {url}");
+        }
+        self.http.get(url)
+    }
+
+    fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<HttpResponse, HttpError> {
+        if !self.quiet {
+            eprintln!("logging in at {url}");
+        }
+        self.http.post_form(url, form)
+    }
 }
 
 /// The current time from the system clock.

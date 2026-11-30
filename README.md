@@ -37,7 +37,14 @@ time_utc                          x_km          y_km          z_km    az_deg    
 2026-11-28T21:15:16.896Z     -3692.891     -4609.604      3345.549   356.521   -47.449    9964.321
 ```
 
-Positions are GCRF in km. Build the binary with
+Positions are GCRF in km; `--format csv` or `--format json` adds the
+velocity. Run it from the repository root, since the catalog path is
+relative; without `--catalog` or a catalog snapshot, a built-in copy of the
+sample is used. Data goes to the platform data directory
+(`~/.local/share/argus` on Linux) unless `--data-dir` or `ARGUS_DATA_DIR`
+says otherwise. Fetches respect the providers' limits; a second run
+within 24 h reports the Earth-orientation snapshot as up to date. Build the
+binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 
@@ -51,11 +58,12 @@ WSL2, release build
 
 | threads | objects | rejected | samples | visible | wall (s) |
 |--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 34 | 1044074664 | 522134639 | 79.2 |
-| 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
+| 8 | 40000 | 35 | 1044023184 | 522134969 | 39.8 |
+| 20 | 40000 | 35 | 1044023184 | 522134969 | 27.4 |
 
 To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
-`argus data fetch catalog --source spacetrack`. `cargo xtask bench-gate
+`argus data fetch catalog --source spacetrack`. The `cargo xtask` alias
+builds in debug, which only the quick variant accepts: `cargo xtask bench-gate
 --quick` runs the small CI variant on the bundled sample.
 
 ## Documentation

@@ -13,15 +13,7 @@ use argus_core::id::NoradId;
 #[derive(Debug, thiserror::Error)]
 pub enum AstroError {
     /// A data file could not be loaded.
-    ///
-    /// The message suggests `argus data verify` and, since a snapshot that
-    /// is the newest of its kind is always the one loaded, deleting the
-    /// failing file if it is a snapshot.
-    #[error(
-        "{}: {message}. Run `argus data verify`; if this file is a snapshot, delete it and \
-         its `.sha256` file so the previous snapshot is used, or fetch a new one",
-        path.display()
-    )]
+    #[error("cannot load {}: {message}", path.display())]
     Data {
         /// The file that failed to load.
         path: PathBuf,
@@ -42,6 +34,13 @@ pub enum AstroError {
         /// The object.
         norad: NoradId,
         /// Why it failed.
+        message: String,
+    },
+    /// A setting or argument is out of range: a tolerance, a site, a window
+    /// or an output time. Nothing was computed.
+    #[error("invalid input: {message}")]
+    InvalidInput {
+        /// What is wrong.
         message: String,
     },
     /// The numerical integrator failed.

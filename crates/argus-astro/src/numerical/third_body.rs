@@ -16,13 +16,16 @@ pub(crate) const MU_MOON: f64 = 4_902.800_066;
 /// `F(q) = q (3 + 3q + q²) / (1 + (1 + q)^{3/2})`.
 pub(crate) fn third_body(r: &Vector3<f64>, s: &Vector3<f64>, mu: f64) -> Vector3<f64> {
     let q = r.dot(&(r - 2.0 * s)) / s.norm_squared();
-    let battin_f = q * (3.0 + q * (3.0 + q)) / (1.0 + (1.0 + q).powf(1.5));
+    let w = 1.0 + q;
+    let battin_f = q * (3.0 + q * (3.0 + q)) / (1.0 + w * w.sqrt());
     let distance = (s - r).norm();
     -mu / (distance * distance * distance) * (r + battin_f * s)
 }
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_relative_eq;
+
     use super::*;
 
     #[test]
@@ -32,6 +35,6 @@ mod tests {
         let d = s - r;
         let direct = MU_MOON * (d / d.norm().powi(3) - s / s.norm().powi(3));
         let battin = third_body(&r, &s, MU_MOON);
-        assert!((battin - direct).norm() <= direct.norm() * 1e-9);
+        assert_relative_eq!(battin, direct, max_relative = 1e-9);
     }
 }

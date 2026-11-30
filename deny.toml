@@ -32,7 +32,18 @@ ignore = true
 [bans]
 wildcards = "deny"
 allow-wildcard-paths = true
+# One version of each crate, so a second nalgebra (ADR 0012) fails the build.
+multiple-versions = "deny"
+# Duplicates from dependencies that have not caught up; remove an entry when
+# its duplicate disappears from Cargo.lock.
+skip = [
+  { crate = "syn@2.0.119", reason = "proc-macro crates still on syn 2" },
+  { crate = "unicode-width@0.1.14", reason = "older dependency of a dependency" },
+  { crate = "windows-sys@0.52.0", reason = "older dependency of a dependency" },
+]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# The differential-equations fork patched in by Cargo.toml (ADR 0012).
+allow-git = ["https://github.com/Kyrtap1309/differential-equations"]

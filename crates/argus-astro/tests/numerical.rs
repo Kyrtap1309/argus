@@ -3,12 +3,13 @@
 
 mod common;
 
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use std::f64::consts::{PI, TAU};
 use std::path::Path;
 
 use argus_astro::Sgp4;
 use argus_astro::numerical::{
-    Body, Dop853, EnvTable, ForceModel, Integrator, NumericalPropagator, harris_priester,
+    Body, Dop853, EnvTable, ForceModel, Integrator, NumericalPropagator, Zonal, harris_priester,
 };
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::state::State;
@@ -74,7 +75,7 @@ fn zonal_energy(s: &State<Gcrf>, degree: usize) -> f64 {
     let mut perturbation = 0.0;
     let mut ratio_n = RE / r;
     for n in 2..=degree {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "a degree of at most 6")]
         let nf = n as f64;
         p[n] = ((2.0 * nf - 1.0) * sin_lat * p[n - 1] - (nf - 1.0) * p[n - 2]) / nf;
         ratio_n *= RE / r;
@@ -142,7 +143,7 @@ fn j2_node_regression_matches_analytic() {
         times.push((s.epoch - epoch()).to_seconds());
         nodes.push(node);
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred samples")]
     let count = out.len() as f64;
     let (a_mean, e_mean, i_mean) = (sum_a / count, sum_e / count, sum_i / count);
 
@@ -170,7 +171,7 @@ fn j2_node_regression_matches_analytic() {
 #[test]
 fn conservative_model_conserves_energy() {
     let model = ForceModel {
-        zonal_degree: 6,
+        zonal: Zonal::J6,
         drag: false,
         third_body: false,
         srp: false,
@@ -199,7 +200,7 @@ fn harris_priester_bounds() {
     let sun = Vector3::new(1.496e8, 0.0, 0.0);
     // Table 3.8 rows, in kg/m^3.
     let (min_400, max_400) = (2.249e-12, 7.492e-12);
-    let (min_1000, max_1000) = (1.150e-15, 1.810e-14);
+    let (min_1000, max_960) = (1.150e-15, 2.360e-14);
     let ratio_tol = 1e-12;
 
     for k in 0..36 {
@@ -210,14 +211,17 @@ fn harris_priester_bounds() {
             rho_400 >= min_400 * (1.0 - ratio_tol) && rho_400 <= max_400 * (1.0 + ratio_tol),
             "400 km density {rho_400} outside [{min_400}, {max_400}]"
         );
-        let rho_1000 = harris_priester(&(dir * (RE + 1000.0)), &sun, &pole);
+        // 990 km lies between the 960 and 1000 km rows.
+        let rho_990 = harris_priester(&(dir * (RE + 990.0)), &sun, &pole);
+        assert!(
+            rho_990 >= min_1000 && rho_990 <= max_960,
+            "990 km density {rho_990} outside [{min_1000}, {max_960}]"
+        );
+        // No atmosphere above the table (Montenbruck & Gill).
         let rho_1200 = harris_priester(&(dir * (RE + 1200.0)), &sun, &pole);
         assert!(
-            (rho_1200 - rho_1000).abs() <= rho_1000 * ratio_tol,
-            "1200 km {rho_1200} != 1000 km {rho_1000}"
-        );
-        assert!(
-            rho_1000 >= min_1000 * (1.0 - ratio_tol) && rho_1000 <= max_1000 * (1.0 + ratio_tol)
+            rho_1200.abs() < f64::MIN_POSITIVE,
+            "1200 km density {rho_1200}"
         );
     }
 
@@ -227,30 +231,32 @@ fn harris_priester_bounds() {
     let apex = Vector3::new(lag.cos(), lag.sin(), 0.0);
     let apex_rho = harris_priester(&(apex * (RE + 400.0)), &sun, &pole);
     let antapex_rho = harris_priester(&(-apex * (RE + 400.0)), &sun, &pole);
-    assert!(
-        (apex_rho - max_400).abs() <= max_400 * 1e-9,
-        "apex {apex_rho}"
-    );
-    assert!(
-        (antapex_rho - min_400).abs() <= min_400 * 1e-9,
-        "antapex {antapex_rho}"
-    );
+    assert_relative_eq!(apex_rho, max_400, max_relative = 1e-9);
+    assert_relative_eq!(antapex_rho, min_400, max_relative = 1e-9);
 }
 
 #[test]
 fn bstar_to_body() {
     let body = Body::from_bstar(1e-4);
     let want = 0.001_274;
-    assert!(
-        (body.cd_area_mass_m2_kg - want).abs() <= want * 0.01,
-        "Cd*A/m {}",
-        body.cd_area_mass_m2_kg
+    assert_relative_eq!(body.cd_area_mass_m2_kg, want, max_relative = 0.01);
+    assert_abs_diff_eq!(body.cr_area_mass_m2_kg, 0.013, epsilon = 1e-15);
+    assert_abs_diff_eq!(
+        Body::from_bstar(0.0).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
     );
-    assert!((body.cr_area_mass_m2_kg - 0.013).abs() < 1e-15);
-    assert!((Body::from_bstar(0.0).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
-    assert!((Body::from_bstar(-1e-4).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
-    // 1.0 m^2/kg corresponds to B* of about 0.078 per Earth radius.
-    assert!((Body::from_bstar(0.5).cd_area_mass_m2_kg - 0.022).abs() < 1e-15);
+    assert_abs_diff_eq!(
+        Body::from_bstar(-1e-4).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
+    );
+    // B* = 0.5 maps above the 1.0 m^2/kg plausibility limit, so the default applies.
+    assert_abs_diff_eq!(
+        Body::from_bstar(0.5).cd_area_mass_m2_kg,
+        0.022,
+        epsilon = 1e-15
+    );
 }
 
 #[test]
@@ -258,45 +264,31 @@ fn dop853_rejects_unordered_output_times() {
     let rhs = |_t: f64, y: &Vector6<f64>| -> Vector6<f64> { -y };
     let y0 = Vector6::repeat(1.0);
     let err = Dop853::default()
-        .solve(&rhs, 0.0, y0, &[2.0, 1.0])
+        .solve(&rhs, 0.0, y0, &[2.0, 1.0], None)
         .unwrap_err();
     assert!(err.to_string().contains("output times"), "{err}");
 
-    let out = Dop853::default().solve(&rhs, 0.0, y0, &[0.0, 1.0]).unwrap();
+    let (out, _) = Dop853::default()
+        .solve(&rhs, 0.0, y0, &[0.0, 1.0], None)
+        .unwrap();
     assert_eq!(out[0], y0);
-    assert!((out[1][0] - (-1.0_f64).exp()).abs() < 1e-9);
+    assert_abs_diff_eq!(out[1][0], (-1.0_f64).exp(), epsilon = 1e-9);
 }
 
 #[test]
-fn dop853_validate_rejects_bad_settings() {
-    assert!(Dop853::default().validate().is_ok());
-    let bad = [
-        Dop853 {
-            rtol: 0.0,
-            ..Dop853::default()
-        },
-        Dop853 {
-            rtol: f64::NAN,
-            ..Dop853::default()
-        },
-        Dop853 {
-            atol: -1e-9,
-            ..Dop853::default()
-        },
-        Dop853 {
-            atol: f64::INFINITY,
-            ..Dop853::default()
-        },
-        Dop853 {
-            max_steps: 0,
-            ..Dop853::default()
-        },
-    ];
-    for integrator in bad {
-        let err = integrator.validate().unwrap_err();
+fn dop853_rejects_bad_settings() {
+    assert!(Dop853::new(1e-10, 1e-9, 1000).is_ok());
+    for (rtol, atol, max_steps) in [
+        (0.0, 1e-9, 1000),
+        (f64::NAN, 1e-9, 1000),
+        (1e-10, -1e-9, 1000),
+        (1e-10, f64::INFINITY, 1000),
+        (1e-10, 1e-9, 0),
+    ] {
+        let err = Dop853::new(rtol, atol, max_steps).unwrap_err();
         assert!(
-            matches!(err, argus_astro::AstroError::Integration { .. }),
-            "{integrator:?}: {err:?}"
+            matches!(err, argus_astro::AstroError::InvalidInput { .. }),
+            "{rtol} {atol} {max_steps}: {err:?}"
         );
     }
 }
@@ -334,7 +326,7 @@ fn environment_sun_moon_and_pole() {
     println!("Sun {sun:.5} AU, Moon {moon:.0} km, pole {tilt:.4} deg from GCRF z");
     assert!((0.98..1.02).contains(&sun));
     assert!((356_000.0..407_000.0).contains(&moon));
-    assert!((pole.norm() - 1.0).abs() < 1e-12);
+    assert_abs_diff_eq!(pole.norm(), 1.0, epsilon = 1e-12);
     // Precession moves the pole about 20 arcsec per year, so about 0.15
     // degrees between J2000 and 2026.
     assert!((0.1..0.2).contains(&tilt), "pole tilt {tilt} deg");
@@ -372,11 +364,11 @@ fn truth_model_runs_with_environment() {
         let r = s.position_km.norm();
         assert!((6600.0..6900.0).contains(&r), "|r| = {r} km at {}", s.epoch);
     }
+    // SGP4 and the truth model agree to about 30 m after 1 h; a wrong force
+    // term (a sign, a unit) moves the truth state by kilometres.
     let sgp4_end: State<Gcrf> = env.transform(&sgp4.state_at(end).unwrap()).unwrap();
-    println!(
-        "truth vs SGP4 after 1 h: {:.3} km",
-        (out[11].position_km - sgp4_end.position_km).norm()
-    );
+    let diff = (out[11].position_km - sgp4_end.position_km).norm();
+    assert!(diff < 1.0, "truth vs SGP4 after 1 h: {diff:.3} km");
 }
 
 /// The Astronomical Almanac's low-precision Sun (good to 0.01° for

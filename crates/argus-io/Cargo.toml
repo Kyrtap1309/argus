@@ -1,6 +1,6 @@
 [package]
 name = "argus-io"
-description = "Scenario files, CCSDS, Parquet, replay files, reports and the data manifest."
+description = "OMM catalogs and the data directory: fetching, snapshots and verification."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,4 +28,5 @@ ureq.workspace = true
 test-support = []
 
 [dev-dependencies]
+approx.workspace = true
 tempfile.workspace = true

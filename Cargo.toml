@@ -12,6 +12,7 @@ publish = false
 repository = "https://github.com/Kyrtap1309/argus"
 
 [workspace.dependencies]
+approx = "0.5.1"
 anise = { version = "0.10.6", default-features = false }
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
@@ -24,7 +25,6 @@ criterion = { version = "0.8.2", default-features = false, features = [
 differential-equations = "=0.7.0"
 directories = "6.0.0"
 hifitime = "4.3.2"
-insta = "1.49.0"
 miette = { version = "7.6.0", default-features = false, features = ["fancy"] }
 nalgebra = "0.35.0"
 predicates = "3.1.4"
@@ -33,7 +33,7 @@ rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sgp4 = { version = "2.4.0", features = ["serde"] }
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
@@ -50,12 +50,15 @@ unused_dependencies = "deny"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 expect_used = "warn"
 unwrap_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 
 # The numeric hot path is optimised in dev and test builds too, so the
 # data-backed tests and `bench-gate --quick` run in reasonable time. Only
@@ -80,3 +83,7 @@ opt-level = 3
 
 [profile.dev.package.sgp4]
 opt-level = 3
+
+[patch.crates-io]
+# The DOP853 dense-output fix (ADR 0012), until upstream releases it.
+differential-equations = { git = "https://github.com/Kyrtap1309/differential-equations", rev = "f912013e22b6c783373ba938f7192068daf87b34" }

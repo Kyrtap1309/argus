@@ -6,10 +6,11 @@ use anise::constants::frames::{EARTH_ITRF93, GCRF, MOON_J2000, SUN_J2000};
 use anise::constants::orientations::ITRF93;
 use anise::prelude::{Almanac, Frame, Orbit};
 use argus_core::Epoch;
-use argus_core::frame::Gcrf;
+use argus_core::frame::{Gcrf, Itrf};
+use argus_core::position::{Position, Rotation};
 use argus_core::state::State;
 use argus_core::units::{Deg, Km, KmPerS};
-use nalgebra::{Matrix3, Vector3};
+use nalgebra::Vector3;
 
 use crate::error::Coverage;
 use crate::{AniseFrame, AstroError, Look, Site};
@@ -88,16 +89,16 @@ impl Environment {
         Ok(State::from_vector6(s.epoch, out.to_cartesian_pos_vel()))
     }
 
-    /// The rotation matrix taking GCRF vectors to ITRF93 at `epoch`.
+    /// The rotation taking GCRF vectors to ITRF93 at `epoch`.
     ///
     /// # Errors
     ///
     /// [`AstroError::OutsideCoverage`] if the Earth-orientation data does not
     /// cover the epoch, or [`AstroError::Anise`] for other ANISE failures.
-    pub fn gcrf_to_itrf_dcm(&self, epoch: Epoch) -> Result<Matrix3<f64>, AstroError> {
+    pub fn gcrf_to_itrf(&self, epoch: Epoch) -> Result<Rotation<Gcrf, Itrf>, AstroError> {
         self.almanac
             .rotate(GCRF, EARTH_ITRF93, epoch)
-            .map(|dcm| dcm.rot_mat)
+            .map(|dcm| Rotation::from_matrix(dcm.rot_mat))
             .map_err(|e| AstroError::from_orientation(&e, epoch, self.coverage))
     }
 
@@ -127,8 +128,8 @@ impl Environment {
     /// cover the epoch, or [`AstroError::Anise`] for other ANISE failures.
     pub fn earth_pole_gcrf(&self, epoch: Epoch) -> Result<Vector3<f64>, AstroError> {
         // The DCM's rows are the ITRF axes expressed in GCRF.
-        let dcm = self.gcrf_to_itrf_dcm(epoch)?;
-        Ok(dcm.row(2).transpose().normalize())
+        let to_itrf = self.gcrf_to_itrf(epoch)?;
+        Ok(to_itrf.matrix().row(2).transpose().normalize())
     }
 
     /// The geometric position of `body`'s centre relative to the Earth, in GCRF.
@@ -139,7 +140,7 @@ impl Environment {
             .map_err(|e| AstroError::from_almanac(&e, epoch, self.coverage))
     }
 
-    /// The ITRF93 position of `site` (km) and its local "up" unit vector.
+    /// The ITRF93 position of `site` and its local "up" unit vector.
     ///
     /// Both come from the same ellipsoid and the same construction as
     /// [`Environment::look`]: the position from ANISE's geodetic conversion,
@@ -149,13 +150,13 @@ impl Environment {
     /// # Errors
     ///
     /// [`AstroError::Anise`] if ANISE cannot convert the coordinates.
-    pub fn site_itrf_km(&self, site: &Site) -> Result<(Vector3<f64>, Vector3<f64>), AstroError> {
+    pub fn site_itrf(&self, site: &Site) -> Result<(Position<Itrf>, Vector3<f64>), AstroError> {
         // The site is fixed in ITRF93, so the epoch does not matter.
         let epoch = Epoch::from_tdb_seconds(0.0);
         let station = Orbit::try_latlongalt(
-            site.latitude.0,
-            site.longitude.0,
-            site.altitude.0,
+            site.latitude().0,
+            site.longitude().0,
+            site.altitude().0,
             epoch,
             self.itrf93,
         )
@@ -170,7 +171,7 @@ impl Environment {
             phi.cos() * lambda.sin(),
             phi.sin(),
         );
-        Ok((station.radius_km, up))
+        Ok((Position::new(station.radius_km), up))
     }
 
     /// Azimuth, elevation, range and range rate of `target` seen from `site`
@@ -182,9 +183,9 @@ impl Environment {
     /// cover the epoch, or [`AstroError::Anise`] for other ANISE failures.
     pub fn look(&self, site: &Site, target: &State<Gcrf>) -> Result<Look, AstroError> {
         let station = Orbit::try_latlongalt(
-            site.latitude.0,
-            site.longitude.0,
-            site.altitude.0,
+            site.latitude().0,
+            site.longitude().0,
+            site.altitude().0,
             target.epoch,
             self.itrf93,
         )

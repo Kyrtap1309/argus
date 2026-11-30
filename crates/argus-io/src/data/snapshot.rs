@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use argus_core::Epoch;
 
-use super::{DataError, sha256_file};
+use super::DataError;
+use super::verify::sha256_bytes;
 
 /// The subdirectory of the data directory that holds snapshots.
 pub(super) const SNAPSHOT_DIR: &str = "snapshots";
@@ -18,7 +19,7 @@ const STAMP_LEN: usize = 14;
 pub enum SnapshotKind {
     /// The NAIF high-precision Earth-orientation kernel.
     EarthOrientation,
-    /// `CelesTrak` GP elements (JSON).
+    /// CelesTrak GP elements (JSON).
     CatalogCelestrak,
     /// Space-Track GP elements (JSON).
     CatalogSpaceTrack,
@@ -42,6 +43,16 @@ impl SnapshotKind {
         }
     }
 
+    /// A short name for messages.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EarthOrientation => "Earth-orientation",
+            Self::CatalogCelestrak => "CelesTrak catalog",
+            Self::CatalogSpaceTrack => "Space-Track catalog",
+        }
+    }
+
     /// The file extension, without the dot.
     #[must_use]
     pub const fn extension(self) -> &'static str {
@@ -49,6 +60,11 @@ impl SnapshotKind {
             Self::EarthOrientation => "bpc",
             Self::CatalogCelestrak | Self::CatalogSpaceTrack => "json",
         }
+    }
+
+    /// Whether `file_name` names a snapshot of this kind.
+    pub(super) fn matches(self, file_name: &str) -> bool {
+        self.stamp_of(file_name).is_some()
     }
 
     /// The stamp of `file_name` if it names a snapshot of this kind.
@@ -95,7 +111,7 @@ pub fn save_snapshot(
     let path = snapshots.join(&file_name);
     fs::write(&path, bytes).map_err(DataError::io(&path))?;
 
-    let sha256 = sha256_file(&path)?;
+    let sha256 = sha256_bytes(bytes);
     let sidecar = sidecar_path(&path);
     fs::write(&sidecar, format!("{sha256}  {file_name}\n")).map_err(DataError::io(&sidecar))?;
 
@@ -195,6 +211,6 @@ pub(super) fn read_sidecar(sidecar: &Path) -> Result<String, DataError> {
         .to_ascii_lowercase())
 }
 
-fn file_name(path: &Path) -> Option<&str> {
+pub(super) fn file_name(path: &Path) -> Option<&str> {
     path.file_name().and_then(|n| n.to_str())
 }

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use argus_astro::numerical::{Dop853, ForceModel, NumericalPropagator};
-use argus_astro::{Environment, Population, Site, SiteGeometry, step_window};
+use argus_astro::numerical::NumericalPropagator;
+use argus_astro::{Environment, Population, Site, SiteGeometry};
 use argus_core::Epoch;
 use argus_core::units::{Deg, Km};
 use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
@@ -191,8 +191,11 @@ impl SplitMix64 {
 
     /// A uniform value in `[0, 1)`.
     pub fn next_unit(&mut self) -> f64 {
-        // The top 53 bits are exact in an f64; 2^-53 is half of EPSILON.
-        #[allow(clippy::cast_precision_loss)]
+        // 2^-53 is half of EPSILON.
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the top 53 bits are exact in an f64"
+        )]
         let bits = (self.next_u64() >> 11) as f64;
         bits * f64::EPSILON / 2.0
     }
@@ -362,16 +365,14 @@ fn run_children(options: &Options) -> Result<Value, String> {
     let mut merged: Option<Value> = None;
     for threads in DEFAULT_THREADS {
         let out = dir.join(format!("threads-{threads}.json"));
+        let child_options = Options {
+            threads: Some(threads),
+            out: Some(out.clone()),
+            ..options.clone()
+        };
         let mut cmd = Command::new(&exe);
-        cmd.arg("bench-gate");
-        if options.quick {
-            cmd.arg("--quick");
-        }
-        if let Some(catalog) = &options.catalog {
-            cmd.arg("--catalog").arg(catalog);
-        }
-        cmd.args(["--threads", &threads.to_string(), "--out"])
-            .arg(&out)
+        cmd.arg("bench-gate")
+            .args(child_options.to_args())
             // For the record only: the child builds its own pool from --threads.
             .env("RAYON_NUM_THREADS", threads.to_string())
             .stdout(Stdio::null())
@@ -417,12 +418,7 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let sites = SITES[..config.sites]
         .iter()
         .map(|&(lat, lon)| {
-            let site = Site {
-                name: format!("gate {lat:+} {lon:+}"),
-                latitude: Deg(lat),
-                longitude: Deg(lon),
-                altitude: Km(0.0),
-            };
+            let site = Site::new(format!("gate {lat:+} {lon:+}"), Deg(lat), Deg(lon), Km(0.0))?;
             SiteGeometry::new(&env, &site, Deg(MIN_ELEVATION_DEG), Km(MAX_RANGE_KM))
         })
         .collect::<Result<Vec<_>, _>>()
@@ -431,10 +427,7 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         .num_threads(threads)
         .build()
         .map_err(|e| format!("cannot start {threads} threads: {e}"))?;
-    let truth = NumericalPropagator {
-        model: ForceModel::truth(),
-        integrator: Dop853::default(),
-    };
+    let truth = NumericalPropagator::truth();
     let t_start = start();
     let windows = config.days * 24;
     let started = Instant::now();
@@ -444,7 +437,8 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         for k in 0..windows {
             let t0 = t_start + WINDOW_S * f64::from(k);
             let t1 = t0 + WINDOW_S;
-            let stats = step_window(&env, &truth, &mut pop, t0, t1, &sites)
+            let stats = pop
+                .advance(&env, &truth, t1, &sites)
                 .map_err(|e| format!("window {t0} to {t1}: {e}"))?;
             samples += stats.samples;
             visible += stats.visible;
@@ -467,8 +461,8 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         "runs": [{
             "threads": threads,
             "wall_s": (wall_s * 1000.0).round() / 1000.0,
-            "rejected": pop.rejected.len(),
-            "survivors": pop.objects.len(),
+            "rejected": pop.rejected().len(),
+            "survivors": pop.objects().len(),
             "samples": samples,
             "visible": visible,
         }],
