@@ -15,6 +15,8 @@ use argus_io::data::{
 use serde_json::Value;
 
 const PASSWORD: &str = "hunter2-very-secret";
+/// One GP element, as a JSON array body.
+const ISS: &str = r#"[{"NORAD_CAT_ID":25544,"EPOCH":"2026-11-29T08:00:00.000000"}]"#;
 
 /// One request the fake received.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +183,9 @@ fn refusal_blocks_every_url_of_the_provider() {
         );
     }
     let later = now() + Duration::from_hours(2.0);
-    let http = FakeHttp::new((0..CELESTRAK_URLS.len()).map(|_| ok("[]")).collect());
+    let mut responses = vec![ok(ISS)];
+    responses.extend((1..CELESTRAK_URLS.len()).map(|_| ok("[]")));
+    let http = FakeHttp::new(responses);
     fetch_celestrak(&http, dir.path(), later).unwrap();
     assert_eq!(http.requests().len(), CELESTRAK_URLS.len());
 }
@@ -443,6 +447,65 @@ fn spacetrack_logs_in_then_queries() {
     assert_eq!(snapshot.kind, SnapshotKind::CatalogSpaceTrack);
     assert_no_secret(&fs::read_to_string(&snapshot.path).unwrap());
     assert_no_secret(&fs::read_to_string(dir.path().join("fetch-log.toml")).unwrap());
+}
+
+#[test]
+fn celestrak_with_every_group_empty_saves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new((0..CELESTRAK_URLS.len()).map(|_| ok("[]")).collect());
+
+    let err = fetch_celestrak(&http, dir.path(), now()).unwrap_err();
+
+    assert!(matches!(err, FetchError::InvalidBody { .. }), "{err:?}");
+    assert!(
+        latest_snapshot(dir.path(), SnapshotKind::CatalogCelestrak)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn spacetrack_empty_or_error_array_saves_nothing() {
+    for body in ["[]", r#"[{"error":"query failed"}]"#] {
+        let dir = tempfile::tempdir().unwrap();
+        let http = FakeHttp::new(vec![ok(r#""""#), ok(body)]);
+
+        let err = fetch_spacetrack(&http, dir.path(), &creds(), now()).unwrap_err();
+
+        assert!(
+            matches!(err, FetchError::InvalidBody { .. }),
+            "{body}: {err:?}"
+        );
+        assert!(
+            latest_snapshot(dir.path(), SnapshotKind::CatalogSpaceTrack)
+                .unwrap()
+                .is_none(),
+            "{body}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_fetch_whose_log_cannot_be_saved_says_both() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let http = FakeHttp::new(vec![status(403)]);
+    // A read-only data directory: the snapshot and the log cannot be written.
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+    let err = fetch_earth_orientation(&http, dir.path(), now()).unwrap_err();
+
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    match &err {
+        FetchError::LogNotSaved { fetch, .. } => {
+            assert!(
+                matches!(**fetch, FetchError::Status { status: 403, .. }),
+                "{err:?}"
+            );
+        }
+        other => panic!("expected LogNotSaved, got {other:?}"),
+    }
 }
 
 #[test]

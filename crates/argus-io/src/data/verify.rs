@@ -141,7 +141,7 @@ pub fn sha256_file(path: &Path) -> Result<String, DataError> {
 }
 
 /// The SHA-256 of `bytes`, lowercase hex.
-pub(super) fn sha256_bytes(bytes: &[u8]) -> String {
+pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

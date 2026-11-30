@@ -12,13 +12,16 @@ use argus_core::{Duration, Epoch};
 use nalgebra::Matrix3;
 use rayon::prelude::*;
 
-use crate::numerical::{Body, EnvTable, Integrator, NumericalPropagator};
+use crate::numerical::{Body, EARTH_RADIUS_KM, EnvTable, Integrator, NumericalPropagator};
 use crate::{AstroError, Environment, Sgp4, SiteGeometry};
 
 /// Mean motion above which an orbit counts as LEO (rev/day).
 const LEO_MIN_REV_PER_DAY: f64 = 11.25;
 /// Mean motion at or below which an orbit counts as GEO or higher (rev/day).
 const GEO_MAX_REV_PER_DAY: f64 = 1.1;
+/// An object below this geocentric radius has re-entered: the drag table
+/// ends at 100 km and the dynamics no longer mean anything.
+const REENTRY_RADIUS_KM: f64 = EARTH_RADIUS_KM + 100.0;
 
 /// One propagated object.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,7 +42,7 @@ pub struct Population {
     /// The objects still propagating, in input order.
     pub objects: Vec<PopObject>,
     /// The objects that SGP4, the frame transform or the integrator rejected,
-    /// with the reason, in the order they dropped out.
+    /// or that re-entered, with the reason, in the order they dropped out.
     pub rejected: Vec<(NoradId, String)>,
 }
 
@@ -150,11 +153,9 @@ fn step_ms(object: &PopObject) -> Option<i64> {
 /// invalid;
 /// [`AstroError::OutsideCoverage`] or [`AstroError::Anise`] if the data do
 /// not cover the window. `pop` is unchanged on error.
-// `prop` and `pop` are the names of the public signature.
-#[allow(clippy::similar_names)]
 pub fn step_window<I: Integrator>(
     env: &Environment,
-    prop: &NumericalPropagator<I>,
+    propagator: &NumericalPropagator<I>,
     pop: &mut Population,
     t0: Epoch,
     t1: Epoch,
@@ -173,8 +174,8 @@ pub fn step_window<I: Integrator>(
             ),
         });
     }
-    prop.model.validate()?;
-    prop.integrator.validate()?;
+    propagator.model.validate()?;
+    propagator.integrator.validate()?;
     let window_ms = millis(t1 - t0);
     let table = EnvTable::sample(env, t0, t1)?;
     // Normally three distinct steps (20, 120 and 600 s).
@@ -200,7 +201,7 @@ pub fn step_window<I: Integrator>(
         .collect();
 
     let window = Window {
-        prop,
+        prop: propagator,
         table: &table,
         grids: &grids,
         t0,
@@ -286,6 +287,15 @@ impl<I: Integrator> Window<'_, I> {
             .prop
             .propagate(self.table, &object.state, &object.body, &t_out)
             .map_err(|e| e.to_string())?;
+        if let Some(low) = states
+            .iter()
+            .find(|s| s.position_km.norm() < REENTRY_RADIUS_KM)
+        {
+            return Err(format!(
+                "re-entered: below 100 km altitude at {}",
+                low.epoch
+            ));
+        }
         let mut visible = 0_u64;
         for (dcm, state) in dcms.iter().zip(&states) {
             let r_itrf = dcm * state.position_km;

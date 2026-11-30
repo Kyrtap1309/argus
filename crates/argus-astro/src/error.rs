@@ -14,9 +14,8 @@ use argus_core::id::NoradId;
 pub enum AstroError {
     /// A data file could not be loaded.
     ///
-    /// The message suggests `argus data verify` and, since a snapshot that
-    /// is the newest of its kind is always the one loaded, deleting the
-    /// failing file if it is a snapshot.
+    /// The message suggests `argus data verify`, or deleting a bad snapshot
+    /// so the previous one is loaded.
     #[error(
         "{}: {message}. Run `argus data verify`; if this file is a snapshot, delete it and \
          its `.sha256` file so the previous snapshot is used, or fetch a new one",

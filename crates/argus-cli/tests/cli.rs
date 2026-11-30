@@ -115,6 +115,29 @@ fn io_error_names_the_path_and_prints_the_cause_once() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn missing_catalog_prints_the_cause_once() {
+    let dir = empty_dir();
+    let out = argus()
+        .arg("--data-dir")
+        .arg(dir.path())
+        .args(["propagate", "--norad", "25544", "--catalog"])
+        .arg(dir.path().join("none.json"))
+        .args([
+            "--from",
+            "2026-11-28T21:00:00Z",
+            "--to",
+            "2026-11-28T21:10:00Z",
+        ])
+        .output()
+        .expect("argus runs");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 output");
+    assert!(stderr.contains("cannot read catalog"), "{stderr}");
+    assert_eq!(stderr.matches("No such file").count(), 1, "{stderr}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn write_failure_is_a_one_line_error() {
     let full = std::fs::File::create("/dev/full").expect("/dev/full exists");
     let dir = empty_dir();

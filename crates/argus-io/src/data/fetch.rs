@@ -24,7 +24,7 @@ use super::{
 pub const EARTH_ORIENTATION_URL: &str =
     "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/earth_latest_high_prec.bpc";
 
-/// The `CelesTrak` GP queries whose union forms the `CelesTrak` catalog.
+/// The CelesTrak GP queries whose union forms the CelesTrak catalog.
 pub const CELESTRAK_URLS: [&str; 7] = [
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=JSON",
     "https://celestrak.org/NORAD/elements/gp.php?GROUP=analyst&FORMAT=JSON",
@@ -42,7 +42,7 @@ pub const SPACETRACK_LOGIN_URL: &str = "https://www.space-track.org/ajaxauth/log
 /// last 30 days, in OMM JSON.
 pub const SPACETRACK_QUERY_URL: &str = "https://www.space-track.org/basicspacedata/query/class/gp/decay_date/null-val/epoch/%3Enow-30/orderby/norad_cat_id/format/json";
 
-/// The body `CelesTrak` sends with HTTP 200 for a group with no elements.
+/// The body CelesTrak sends with HTTP 200 for a group with no elements.
 const CELESTRAK_NO_DATA: &[u8] = b"No GP data found";
 
 /// The first bytes of a NAIF binary PCK kernel (the DAF file record's
@@ -54,7 +54,7 @@ const FETCH_LOG: &str = "fetch-log.toml";
 
 /// Earth orientation: at most once per 24 h.
 const EARTH_ORIENTATION_INTERVAL: Duration = Duration::from_hours(24.0);
-/// `CelesTrak`: at most once per 2 h per URL.
+/// CelesTrak: at most once per 2 h per URL.
 const CELESTRAK_INTERVAL: Duration = Duration::from_hours(2.0);
 /// Space-Track GP: at most once per hour.
 const SPACETRACK_INTERVAL: Duration = Duration::from_hours(1.0);
@@ -134,6 +134,16 @@ pub enum FetchError {
     /// Reading or writing the data directory failed.
     #[error(transparent)]
     Data(#[from] DataError),
+    /// The fetch failed and recording the attempt failed too, so the
+    /// provider's limit may be broken on the next run.
+    #[error("{fetch}; the fetch log could not be saved either, so wait before retrying")]
+    LogNotSaved {
+        /// Why the fetch failed.
+        fetch: Box<FetchError>,
+        /// Why the log was not saved.
+        #[source]
+        log: DataError,
+    },
 }
 
 impl From<HttpError> for FetchError {
@@ -320,7 +330,7 @@ pub fn fetch_earth_orientation(
     })
 }
 
-/// Downloads every `CelesTrak` group, at most once per 2 h per URL, and
+/// Downloads every CelesTrak group, at most once per 2 h per URL, and
 /// saves their union as one JSON array: one entry per `NORAD_CAT_ID` (the
 /// one with the latest `EPOCH`), sorted by `NORAD_CAT_ID`. A group answered
 /// with the plain text `No GP data found` counts as empty.
@@ -330,8 +340,9 @@ pub fn fetch_earth_orientation(
 /// [`FetchError::TooSoon`] if any group URL is too soon (no request is
 /// made), [`FetchError::Status`] at the first non-200 (no further request;
 /// every group is then blocked for 2 h), [`FetchError::InvalidBody`] for a
-/// body that is not an array of GP objects, [`FetchError::Transport`] or
-/// [`FetchError::Data`].
+/// body that is not an array of GP objects with NORAD ids or when every
+/// group is empty, [`FetchError::Transport`], [`FetchError::Data`] or
+/// [`FetchError::LogNotSaved`].
 pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapshot, FetchError> {
     limited(http, dir, now, &CELESTRAK_URLS, CELESTRAK_INTERVAL, |s| {
         let mut merged: BTreeMap<u64, Value> = BTreeMap::new();
@@ -340,10 +351,7 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
             if body.trim_ascii() == CELESTRAK_NO_DATA {
                 continue;
             }
-            for element in s.json_array(url, &body)? {
-                let norad = norad_id(&element).ok_or_else(|| {
-                    s.invalid_body(url, "an element has no valid `NORAD_CAT_ID`".to_owned())
-                })?;
+            for (norad, element) in s.gp_elements(url, &body)? {
                 let newer = merged
                     .get(&norad)
                     .is_none_or(|kept| epoch_text(&element) > epoch_text(kept));
@@ -351,6 +359,9 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
                     merged.insert(norad, element);
                 }
             }
+        }
+        if merged.is_empty() {
+            return Err(s.invalid_body(CELESTRAK_URLS[0], "every group is empty".to_owned()));
         }
         let merged: Vec<Value> = merged.into_values().collect();
         let bytes = serde_json::to_vec(&merged)
@@ -371,9 +382,11 @@ pub fn fetch_celestrak(http: &dyn Http, dir: &Path, now: Epoch) -> Result<Snapsh
 ///
 /// [`FetchError::TooSoon`] (no request is made); [`FetchError::Status`] or
 /// [`FetchError::LoginRejected`] if the login fails (no query is sent);
-/// [`FetchError::Status`] or [`FetchError::InvalidBody`] for the query;
-/// [`FetchError::Transport`] or [`FetchError::Data`]. After a non-200,
-/// Space-Track is blocked for 1 h.
+/// [`FetchError::Status`] or [`FetchError::InvalidBody`] for the query (an
+/// empty array, or an element without a NORAD id, is invalid);
+/// [`FetchError::Transport`], [`FetchError::Data`] or
+/// [`FetchError::LogNotSaved`]. After a non-200, Space-Track is blocked for
+/// 1 h.
 pub fn fetch_spacetrack(
     http: &dyn Http,
     dir: &Path,
@@ -392,7 +405,9 @@ pub fn fetch_spacetrack(
             });
         }
         let body = s.get_ok(SPACETRACK_QUERY_URL)?;
-        s.json_array(SPACETRACK_QUERY_URL, &body)?;
+        if s.gp_elements(SPACETRACK_QUERY_URL, &body)?.is_empty() {
+            return Err(s.invalid_body(SPACETRACK_QUERY_URL, "the catalog is empty".to_owned()));
+        }
         Ok(save_snapshot(
             dir,
             SnapshotKind::CatalogSpaceTrack,
@@ -434,10 +449,15 @@ fn limited<T>(
             log.record(url, now);
         }
     }
-    let saved = log.save(dir);
-    let value = result?;
-    saved?;
-    Ok(value)
+    match (result, log.save(dir)) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(log)) => Err(log.into()),
+        (Err(fetch), Ok(())) => Err(fetch),
+        (Err(fetch), Err(log)) => Err(FetchError::LogNotSaved {
+            fetch: Box::new(fetch),
+            log,
+        }),
+    }
 }
 
 /// The requests of one [`limited`] fetch.
@@ -478,10 +498,20 @@ impl Session<'_> {
     }
 
     /// The body parsed as a JSON array.
-    fn json_array(&self, url: &str, body: &[u8]) -> Result<Vec<Value>, FetchError> {
-        serde_json::from_slice(body).map_err(|e| {
+    /// The GP elements of a JSON array body, each with its NORAD id.
+    fn gp_elements(&self, url: &str, body: &[u8]) -> Result<Vec<(u64, Value)>, FetchError> {
+        let elements: Vec<Value> = serde_json::from_slice(body).map_err(|e| {
             self.invalid_body(url, format!("expected a JSON array of GP elements: {e}"))
-        })
+        })?;
+        elements
+            .into_iter()
+            .map(|element| match norad_id(&element) {
+                Some(norad) => Ok((norad, element)),
+                None => {
+                    Err(self.invalid_body(url, "an element has no valid `NORAD_CAT_ID`".to_owned()))
+                }
+            })
+            .collect()
     }
 
     /// The error for a non-200 from this provider.

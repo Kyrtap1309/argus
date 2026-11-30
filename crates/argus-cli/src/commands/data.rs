@@ -47,7 +47,7 @@ enum FetchTarget {
 /// A provider of GP elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CatalogSource {
-    /// `CelesTrak` GP groups (at most once per 2 h per group).
+    /// CelesTrak GP groups (at most once per 2 h per group).
     Celestrak,
     /// Space-Track GP query (at most once per hour; needs credentials).
     Spacetrack,

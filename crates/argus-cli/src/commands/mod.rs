@@ -3,7 +3,7 @@
 pub mod data;
 pub mod propagate;
 
-use std::io::Write;
+use std::io::{BufWriter, StdoutLock, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -60,13 +60,14 @@ pub fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, CliError> 
     }
 }
 
-/// Standard output, with write failures as [`CliError::Output`].
-pub struct Out(std::io::StdoutLock<'static>);
+/// Buffered standard output, with write failures as [`CliError::Output`].
+/// Callers must [`flush`](Self::flush) so a late write error is reported.
+pub struct Out(BufWriter<StdoutLock<'static>>);
 
 impl Out {
-    /// The locked standard output.
+    /// The locked, buffered standard output.
     pub fn new() -> Self {
-        Self(std::io::stdout().lock())
+        Self(BufWriter::new(std::io::stdout().lock()))
     }
 
     /// Writes `line` and a newline.

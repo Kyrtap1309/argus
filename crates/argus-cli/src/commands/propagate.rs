@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use argus_astro::numerical::{Body, Dop853, EnvTable, ForceModel, NumericalPropagator};
+use argus_astro::numerical::{Body, EnvTable, NumericalPropagator};
 use argus_astro::{Environment, Look, Sgp4, Site};
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::state::State;
@@ -34,7 +34,7 @@ pub struct PropagateArgs {
     #[arg(long, value_name = "ID")]
     norad: u64,
     /// An OMM JSON catalog [default: the latest Space-Track snapshot, else
-    /// the latest `CelesTrak` snapshot, else `assets/catalog/celestrak-sample.json`].
+    /// the latest CelesTrak snapshot, else `assets/catalog/celestrak-sample.json`].
     #[arg(long, value_name = "PATH")]
     catalog: Option<PathBuf>,
     /// The first output time (UTC, ISO 8601, e.g. `2026-11-29T10:00:00Z`).
@@ -115,10 +115,7 @@ pub fn run(args: &PropagateArgs, global: Global<'_>) -> Result<ExitCode, CliErro
         Model::Sgp4 => gcrf,
         Model::Truth => {
             let table = EnvTable::sample(&env, args.from, args.to)?;
-            let propagator = NumericalPropagator {
-                model: ForceModel::truth(),
-                integrator: Dop853::default(),
-            };
+            let propagator = NumericalPropagator::truth();
             let body = Body::from_bstar(elements.drag_term);
             propagator.propagate(&table, &gcrf[0], &body, &times)?
         }
@@ -162,11 +159,11 @@ fn output_times(from: Epoch, to: Epoch, step: f64) -> Result<Vec<Epoch>, CliErro
         .collect())
 }
 
-/// The latest Space-Track snapshot, else the latest `CelesTrak` snapshot,
+/// The latest Space-Track snapshot, else the latest CelesTrak snapshot,
 /// else the bundled sample in the current directory.
 ///
 /// Space-Track is preferred whatever the stamps, because it is the complete
-/// catalog and `CelesTrak`'s groups are a subset of it.
+/// catalog and CelesTrak's groups are a subset of it.
 fn default_catalog(dir: &Path) -> Result<PathBuf, CliError> {
     for kind in [
         SnapshotKind::CatalogSpaceTrack,

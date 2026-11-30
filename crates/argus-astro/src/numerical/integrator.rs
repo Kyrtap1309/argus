@@ -31,7 +31,7 @@ pub trait Integrator: Send + Sync {
     /// integration fails.
     fn solve(
         &self,
-        rhs: &(dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync),
+        rhs: &Rhs<'_>,
         t0: f64,
         y0: Vector6<f64>,
         t_out: &[f64],
@@ -87,7 +87,7 @@ impl Integrator for Dop853 {
 
     fn solve(
         &self,
-        rhs: &(dyn Fn(f64, &Vector6<f64>) -> Vector6<f64> + Sync),
+        rhs: &Rhs<'_>,
         t0: f64,
         y0: Vector6<f64>,
         t_out: &[f64],
@@ -154,8 +154,8 @@ const PROBES: [f64; 3] = [0.1, 0.25, 0.4];
 /// with `s` and `1 − s` swapped inside its correction part (`conpar`), so
 /// its interpolant is `y_bug(s) = y(s) − u²(2s − 1)(c₅ + u c₇)` with
 /// `u = s(1 − s)` and `c₅`, `c₇` the sixth and eighth dense-output
-/// coefficients. The error is far above the step error (about 1e-8 relative
-/// in orbital energy against 1e-11 at the step points). The coefficients are
+/// coefficients. The error is about 1000 times the step error (ADR 0012).
+/// The coefficients are
 /// private, so this recovers them from the odd part of `y_bug` about
 /// `s = ½`, which is `(2s − 1)·u/2·(c₃ − c₅u − c₇u²)` beyond the linear
 /// term, sampled at three probe pairs, and adds the missing term back.

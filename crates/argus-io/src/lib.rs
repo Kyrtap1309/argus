@@ -1,4 +1,4 @@
-//! Scenario files, CCSDS, Parquet, replay files, reports and the data manifest.
+//! OMM catalogs and the data directory: fetching, snapshots and verification.
 
 pub mod catalog;
 pub mod data;

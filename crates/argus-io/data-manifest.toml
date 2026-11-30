@@ -1,4 +1,4 @@
-# Pinned data files (ADR 0011). Each is fetched once and checked by SHA-256.
+# Pinned data files (ADR 0008). Each is fetched once and checked by SHA-256.
 
 [[files]]
 name = "de440s.bsp"

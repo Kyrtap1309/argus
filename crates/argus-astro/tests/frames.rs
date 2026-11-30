@@ -9,7 +9,7 @@ use argus_core::state::State;
 use argus_core::units::{Deg, Km};
 use nalgebra::Vector3;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::{Config, RngSeed, TestRunner};
 
 /// Asserts every component of `got` is within `tol_km` of `want` and prints
 /// the residuals.
@@ -45,12 +45,15 @@ fn vallado_teme_to_gcrf_and_itrf() {
         Vector3::new(-4.746131487, 0.785818041, 5.531931288),
     );
 
+    // Residuals are about 1.6 m (GCRF) and 0.9 m (ITRF), from our EOP
+    // snapshot differing from Vallado's; 5 m still catches a dropped
+    // nutation or polar-motion term.
     let gcrf: State<Gcrf> = env.transform(&teme).unwrap();
     assert_close(
         "GCRF",
         gcrf.position_km,
         Vector3::new(5102.508958, 6123.011401, 6378.136928),
-        0.02,
+        0.005,
     );
 
     let itrf: State<Itrf> = env.transform(&teme).unwrap();
@@ -58,7 +61,7 @@ fn vallado_teme_to_gcrf_and_itrf() {
         "ITRF",
         itrf.position_km,
         Vector3::new(-1033.4793830, 7901.2952754, 6380.3565958),
-        0.02,
+        0.005,
     );
 }
 
@@ -126,6 +129,8 @@ fn itrf_round_trip() {
     );
     let mut runner = TestRunner::new(Config {
         failure_persistence: None,
+        // Fixed, so a CI failure can be replayed.
+        rng_seed: RngSeed::Fixed(42),
         ..Config::with_cases(64)
     });
     runner

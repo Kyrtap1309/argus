@@ -1,4 +1,4 @@
-//! Domain types, time and units, and the core traits of Argus.
+//! Domain types, time and units shared by the Argus crates.
 
 pub mod frame;
 pub mod id;

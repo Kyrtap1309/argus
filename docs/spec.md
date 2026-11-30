@@ -66,17 +66,16 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | Third body | Sun, Moon (ANISE ephemerides) | — |
 | SRP | cannonball, Earth shadow | — |
 
-- Initial truth states come from SGP4 at each element set's epoch.
+- Initial truth states come from SGP4 at each element set's epoch (the
+  gate starts them at the run start instead; open, see ADR 0016).
 - Integrator: DOP853 with adaptive step (`differential-equations`, ADR 0012).
 - Both models are configurable per scenario; model mismatch is intentional
   and absorbed by filter process noise.
 - SGP4 is also used for cheap pre-screening of visibility before precise
   propagation.
-- **Performance gate:** M1a ends with `cargo xtask bench-gate`: truth
-  propagation plus visibility for the full Space-Track population (topped up
-  to 40k with phase-shifted copies if smaller), on 8 and 20 threads. If the §5 target is not met, either SGP4
-  becomes the truth model for the background population or the budget is
-  revised — recorded as an ADR either way.
+- **Performance gate (M1a):** truth propagation plus visibility for the
+  Space-Track population topped up to 40k, on 8 and 20 threads. Met with
+  the numerical truth model: 79 s on 8 threads (ADR 0016).
 
 ### 2.4 Orbit determination
 
@@ -177,8 +176,8 @@ environment report classification.
 
 ## 5. Performance targets
 
-Measured with criterion in CI; numbers and a thread-scaling chart go to the
-README.
+Measured by `cargo xtask bench-gate` (ADR 0016); the README shows the
+result for 8 and 20 threads.
 
 - Native: 30k catalogued + 10k synthetic objects, 20 sensors, 7 simulated
   days in under ~10 minutes on 8 cores.

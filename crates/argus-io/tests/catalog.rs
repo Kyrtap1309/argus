@@ -10,7 +10,7 @@ fn sample_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/celestrak-sample.json")
 }
 
-/// One OMM object in `CelesTrak` style with the given NORAD id, epoch and mean anomaly.
+/// One OMM object in CelesTrak style with the given NORAD id, epoch and mean anomaly.
 fn omm(norad: &str, epoch: &str, mean_anomaly: &str) -> String {
     format!(
         r#"{{"OBJECT_NAME":"ISS (ZARYA)","OBJECT_ID":"1998-067A","EPOCH":"{epoch}",

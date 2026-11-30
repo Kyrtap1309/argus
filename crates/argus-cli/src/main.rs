@@ -48,6 +48,10 @@ fn main() -> ExitCode {
     };
     match commands::run(&cli.command, global) {
         Ok(code) => code,
+        // A reader that stops early (`argus ... | head`) is not a failure.
+        Err(error::CliError::Output(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            ExitCode::SUCCESS
+        }
         Err(err) => {
             let code = if matches!(err, error::CliError::Usage(_)) {
                 ExitCode::from(2)

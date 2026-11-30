@@ -10,7 +10,7 @@ mod common;
 use std::hint::black_box;
 use std::path::Path;
 
-use argus_astro::numerical::{Body, Dop853, EnvTable, ForceModel, NumericalPropagator};
+use argus_astro::numerical::{Body, Dop853, EnvTable, NumericalPropagator};
 use argus_astro::{Environment, Population, Sgp4, Site, SiteGeometry, step_window};
 use argus_core::Epoch;
 use argus_core::frame::{Gcrf, Teme};
@@ -42,10 +42,7 @@ fn iss() -> (sgp4::Elements, Sgp4) {
 }
 
 fn truth() -> NumericalPropagator<Dop853> {
-    NumericalPropagator {
-        model: ForceModel::truth(),
-        integrator: Dop853::default(),
-    }
+    NumericalPropagator::truth()
 }
 
 fn sgp4_state(c: &mut Criterion) {

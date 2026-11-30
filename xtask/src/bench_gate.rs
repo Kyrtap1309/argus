@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use argus_astro::numerical::{Dop853, ForceModel, NumericalPropagator};
+use argus_astro::numerical::NumericalPropagator;
 use argus_astro::{Environment, Population, Site, SiteGeometry, step_window};
 use argus_core::Epoch;
 use argus_core::units::{Deg, Km};
@@ -362,16 +362,14 @@ fn run_children(options: &Options) -> Result<Value, String> {
     let mut merged: Option<Value> = None;
     for threads in DEFAULT_THREADS {
         let out = dir.join(format!("threads-{threads}.json"));
+        let child_options = Options {
+            threads: Some(threads),
+            out: Some(out.clone()),
+            ..options.clone()
+        };
         let mut cmd = Command::new(&exe);
-        cmd.arg("bench-gate");
-        if options.quick {
-            cmd.arg("--quick");
-        }
-        if let Some(catalog) = &options.catalog {
-            cmd.arg("--catalog").arg(catalog);
-        }
-        cmd.args(["--threads", &threads.to_string(), "--out"])
-            .arg(&out)
+        cmd.arg("bench-gate")
+            .args(child_options.to_args())
             // For the record only: the child builds its own pool from --threads.
             .env("RAYON_NUM_THREADS", threads.to_string())
             .stdout(Stdio::null())
@@ -431,10 +429,7 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         .num_threads(threads)
         .build()
         .map_err(|e| format!("cannot start {threads} threads: {e}"))?;
-    let truth = NumericalPropagator {
-        model: ForceModel::truth(),
-        integrator: Dop853::default(),
-    };
+    let truth = NumericalPropagator::truth();
     let t_start = start();
     let windows = config.days * 24;
     let started = Instant::now();

@@ -17,12 +17,12 @@ at a given time.
 - Sample visibility on a coarse step per regime (LEO 20 s, MEO 120 s, GEO
   and above 600 s), configurable in the scenario, and refine boundaries by
   bisection to 1 s.
-- A test measures how many short LEO passes the 20 s step misses compared
-  with a 1 s step; the result is recorded here.
+- M1b adds a test that measures how many short LEO passes the 20 s step
+  misses compared with a 1 s step, and records the result here.
 
 ## Consequences
 
 - Memory is independent of run length; the window loop matches the
   discrete-event engine and future tasking.
-- Passes shorter than the coarse step can be missed; the measured loss is
-  documented.
+- Passes shorter than the coarse step can be missed; the loss is not
+  measured yet.

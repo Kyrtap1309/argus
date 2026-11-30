@@ -15,7 +15,7 @@ use argus_core::state::State;
 use argus_core::units::{Deg, Km, Seconds};
 use nalgebra::Vector3;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::{Config, RngSeed, TestRunner};
 
 fn sample_elements() -> Vec<sgp4::Elements> {
     let path =
@@ -58,10 +58,7 @@ fn sites(env: &Environment) -> Vec<SiteGeometry> {
 }
 
 fn truth() -> NumericalPropagator<Dop853> {
-    NumericalPropagator {
-        model: ForceModel::truth(),
-        integrator: Dop853::default(),
-    }
+    NumericalPropagator::truth()
 }
 
 /// The unit line-of-sight vector at elevation `el` and azimuth `az`
@@ -97,6 +94,8 @@ fn kernel_agrees_with_anise_look() {
     );
     let mut runner = TestRunner::new(Config {
         failure_persistence: None,
+        // Fixed, so a CI failure can be replayed.
+        rng_seed: RngSeed::Fixed(42),
         ..Config::with_cases(200)
     });
     let seen = std::cell::Cell::new(0_u32);
@@ -239,6 +238,31 @@ fn failing_objects_move_to_rejected_in_order() {
     assert_eq!(pop.objects.len(), 98);
     assert!(pop.objects.iter().all(|o| o.state.epoch == t1));
     assert!(stats.samples > 0 && stats.visible > 0);
+}
+
+#[test]
+fn re_entering_object_is_rejected() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    let t0 = start();
+    let mut pop = Population::from_elements(&env, &sample_elements(), t0);
+    let norad = pop.objects[0].norad;
+    // 150 km up and falling at 1 km/s: below 100 km within a minute.
+    pop.objects[0].state = State::new(
+        t0,
+        Vector3::new(6378.137 + 150.0, 0.0, 0.0),
+        Vector3::new(-1.0, 7.8, 0.0),
+    );
+
+    step_window(&env, &truth(), &mut pop, t0, t0 + 3600.0, &sites(&env)).unwrap();
+    assert_eq!(pop.rejected.len(), 1, "{:?}", pop.rejected);
+    assert_eq!(pop.rejected[0].0, norad);
+    assert!(
+        pop.rejected[0].1.contains("re-entered"),
+        "{:?}",
+        pop.rejected
+    );
 }
 
 #[test]

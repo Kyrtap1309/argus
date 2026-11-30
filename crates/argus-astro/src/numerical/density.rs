@@ -69,8 +69,9 @@ const TABLE: [(f64, f64, f64); 50] = [
 /// in the same inertial frame.
 ///
 /// The altitude is the height above the reference ellipsoid to first order
-/// in the flattening, clamped to the table's 100–1000 km; below 100 km the
-/// 100 km density applies, above 1000 km the 1000 km density.
+/// in the flattening. Above the table's 1000 km the density is zero, as in
+/// Montenbruck & Gill; below 100 km the 100 km density applies (objects that
+/// low are rejected by the population anyway).
 #[must_use]
 pub fn harris_priester(
     position_km: &Vector3<f64>,
@@ -81,7 +82,10 @@ pub fn harris_priester(
     let r_hat = position_km / r;
     let sin_lat = r_hat.dot(pole);
     let height = r - EARTH_RADIUS_KM * (1.0 - EARTH_FLATTENING * sin_lat * sin_lat);
-    let (rho_min, rho_max) = table_densities(height.clamp(TABLE[0].0, TABLE[TABLE.len() - 1].0));
+    if height > TABLE[TABLE.len() - 1].0 {
+        return 0.0;
+    }
+    let (rho_min, rho_max) = table_densities(height.max(TABLE[0].0));
 
     // The bulge apex: the Sun direction turned eastward about the pole by
     // the lag, which keeps its declination and adds the lag to its right

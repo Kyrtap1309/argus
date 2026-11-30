@@ -199,7 +199,7 @@ fn harris_priester_bounds() {
     let sun = Vector3::new(1.496e8, 0.0, 0.0);
     // Table 3.8 rows, in kg/m^3.
     let (min_400, max_400) = (2.249e-12, 7.492e-12);
-    let (min_1000, max_1000) = (1.150e-15, 1.810e-14);
+    let (min_1000, max_960) = (1.150e-15, 2.360e-14);
     let ratio_tol = 1e-12;
 
     for k in 0..36 {
@@ -210,14 +210,17 @@ fn harris_priester_bounds() {
             rho_400 >= min_400 * (1.0 - ratio_tol) && rho_400 <= max_400 * (1.0 + ratio_tol),
             "400 km density {rho_400} outside [{min_400}, {max_400}]"
         );
-        let rho_1000 = harris_priester(&(dir * (RE + 1000.0)), &sun, &pole);
+        // 990 km lies between the 960 and 1000 km rows.
+        let rho_990 = harris_priester(&(dir * (RE + 990.0)), &sun, &pole);
+        assert!(
+            rho_990 >= min_1000 && rho_990 <= max_960,
+            "990 km density {rho_990} outside [{min_1000}, {max_960}]"
+        );
+        // No atmosphere above the table (Montenbruck & Gill).
         let rho_1200 = harris_priester(&(dir * (RE + 1200.0)), &sun, &pole);
         assert!(
-            (rho_1200 - rho_1000).abs() <= rho_1000 * ratio_tol,
-            "1200 km {rho_1200} != 1000 km {rho_1000}"
-        );
-        assert!(
-            rho_1000 >= min_1000 * (1.0 - ratio_tol) && rho_1000 <= max_1000 * (1.0 + ratio_tol)
+            rho_1200.abs() < f64::MIN_POSITIVE,
+            "1200 km density {rho_1200}"
         );
     }
 
@@ -372,11 +375,11 @@ fn truth_model_runs_with_environment() {
         let r = s.position_km.norm();
         assert!((6600.0..6900.0).contains(&r), "|r| = {r} km at {}", s.epoch);
     }
+    // SGP4 and the truth model agree to about 30 m after 1 h; a wrong force
+    // term (a sign, a unit) moves the truth state by kilometres.
     let sgp4_end: State<Gcrf> = env.transform(&sgp4.state_at(end).unwrap()).unwrap();
-    println!(
-        "truth vs SGP4 after 1 h: {:.3} km",
-        (out[11].position_km - sgp4_end.position_km).norm()
-    );
+    let diff = (out[11].position_km - sgp4_end.position_km).norm();
+    assert!(diff < 1.0, "truth vs SGP4 after 1 h: {diff:.3} km");
 }
 
 /// The Astronomical Almanac's low-precision Sun (good to 0.01° for

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use argus_core::Epoch;
 
-use super::{DataError, sha256_file};
+use super::DataError;
+use super::verify::sha256_bytes;
 
 /// The subdirectory of the data directory that holds snapshots.
 pub(super) const SNAPSHOT_DIR: &str = "snapshots";
@@ -18,7 +19,7 @@ const STAMP_LEN: usize = 14;
 pub enum SnapshotKind {
     /// The NAIF high-precision Earth-orientation kernel.
     EarthOrientation,
-    /// `CelesTrak` GP elements (JSON).
+    /// CelesTrak GP elements (JSON).
     CatalogCelestrak,
     /// Space-Track GP elements (JSON).
     CatalogSpaceTrack,
@@ -95,7 +96,7 @@ pub fn save_snapshot(
     let path = snapshots.join(&file_name);
     fs::write(&path, bytes).map_err(DataError::io(&path))?;
 
-    let sha256 = sha256_file(&path)?;
+    let sha256 = sha256_bytes(bytes);
     let sidecar = sidecar_path(&path);
     fs::write(&sidecar, format!("{sha256}  {file_name}\n")).map_err(DataError::io(&sidecar))?;
 

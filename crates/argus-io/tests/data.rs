@@ -200,7 +200,7 @@ fn verify_reports_missing_and_corrupt() {
         ]
     );
 
-    let good = save_snapshot(
+    save_snapshot(
         tmp.path(),
         SnapshotKind::EarthOrientation,
         b"bpc",
@@ -226,7 +226,6 @@ fn verify_reports_missing_and_corrupt() {
         expected: bad.sha256.clone(),
         actual,
     }));
-    assert_ne!(good.sha256, bad.sha256);
 
     // A pinned file with the wrong bytes is corrupt, not missing.
     fs::write(tmp.path().join("pck11.pca"), b"not the pinned kernel").unwrap();

@@ -37,7 +37,11 @@ time_utc                          x_km          y_km          z_km    az_deg    
 2026-11-28T21:15:16.896Z     -3692.891     -4609.604      3345.549   356.521   -47.449    9964.321
 ```
 
-Positions are GCRF in km. Build the binary with
+Positions are GCRF in km. Run it from the repository root, since the
+catalog path is relative. Data goes to the platform data directory
+(`~/.local/share/argus` on Linux) unless `--data-dir` or `ARGUS_DATA_DIR`
+says otherwise. The two fetches are rate-limited, so a second run within
+24 h reports that Earth orientation was not fetched. Build the binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 
@@ -55,7 +59,8 @@ WSL2, release build
 | 20 | 40000 | 34 | 1044074664 | 522134639 | 64.6 |
 
 To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
-`argus data fetch catalog --source spacetrack`. `cargo xtask bench-gate
+`argus data fetch catalog --source spacetrack`. The `cargo xtask` alias
+builds in debug, which only the quick variant accepts: `cargo xtask bench-gate
 --quick` runs the small CI variant on the bundled sample.
 
 ## Documentation

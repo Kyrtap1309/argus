@@ -6,14 +6,9 @@ use std::time::Duration;
 /// The `User-Agent` sent with every request.
 const USER_AGENT: &str = concat!("argus/", env!("CARGO_PKG_VERSION"));
 
-// Timeouts bound stalls, not total time: `de440s.bsp` is about 32 MB, and a
-// limit on the whole request (ureq's `timeout_global`, or `timeout_recv_body`,
-// which is a total for the body) would fail it deterministically on a slow
-// but working link (300 s fails below about 110 KB/s). Instead, resolving
-// and connecting (TCP and TLS) get a fixed budget, and each transport read
-// or write (headers, body, TLS records) must make progress within
-// `STALL_TIMEOUT`; ureq restarts that limit for every read and write. A
-// transfer that keeps moving is never cut off; one that stops is.
+// No limit on total time: a 32 MB download over a slow but working link
+// would hit it. Resolving and connecting get CONNECT_TIMEOUT each, and every
+// read or write must make progress within STALL_TIMEOUT.
 
 /// The time allowed to resolve the host name, and separately to connect
 /// (TCP and TLS handshake).
@@ -77,9 +72,8 @@ pub trait Http {
 }
 
 /// The real client: a `ureq` agent with a cookie store (for the Space-Track
-/// session), rustls with bundled roots, the Argus `User-Agent`, 30 s each to
-/// resolve and to connect, and 60 s for any read or write to make progress
-/// (no limit on the total time of a transfer that keeps moving).
+/// session), rustls with bundled roots, the Argus `User-Agent` and the
+/// timeouts above.
 #[derive(Debug)]
 pub struct UreqHttp {
     agent: ureq::Agent,

@@ -15,6 +15,7 @@ use nalgebra::{Vector3, Vector6};
 
 pub use body::Body;
 pub use density::harris_priester;
+pub(crate) use forces::EARTH_RADIUS_KM;
 use forces::EnvSample;
 pub use forces::ForceModel;
 pub use integrator::{Dop853, Integrator};
@@ -133,6 +134,18 @@ pub struct NumericalPropagator<I: Integrator> {
     pub model: ForceModel,
     /// The ODE solver.
     pub integrator: I,
+}
+
+impl NumericalPropagator<Dop853> {
+    /// The truth model with default DOP853 tolerances: what `argus propagate
+    /// --model truth`, the benches and the performance gate run.
+    #[must_use]
+    pub fn truth() -> Self {
+        Self {
+            model: ForceModel::truth(),
+            integrator: Dop853::default(),
+        }
+    }
 }
 
 impl<I: Integrator> NumericalPropagator<I> {

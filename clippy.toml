@@ -1,3 +1,5 @@
 # Unwrap/expect are fine in tests; production code returns errors.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+# Lets doc comments say CelesTrak without backticks, which clap would print in --help.
+doc-valid-idents = ["CelesTrak", ".."]
