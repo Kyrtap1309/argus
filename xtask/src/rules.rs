@@ -9,6 +9,7 @@ pub const TOOLING: &[&str] = &["xtask"];
 /// Exactly one rule per non-tooling workspace member.
 pub const RULES: &[Rule] = &[
     Rule::new("argus-core", &[]),
+    Rule::new("argus-metrics", &["argus-core"]),
     Rule::new("argus-astro", &["argus-core"]),
     Rule::new("argus-sensors", &["argus-core", "argus-astro"]),
     Rule::new("argus-catalog", &["argus-core", "argus-astro"]),
@@ -19,9 +20,10 @@ pub const RULES: &[Rule] = &[
             "argus-astro",
             "argus-sensors",
             "argus-catalog",
+            "argus-metrics",
         ],
     ),
-    Rule::new("argus-io", &["argus-core"]),
+    Rule::new("argus-io", &["argus-core", "argus-metrics"]),
     Rule::new(
         "argus-cli",
         &[
@@ -31,9 +33,11 @@ pub const RULES: &[Rule] = &[
             "argus-catalog",
             "argus-engine",
             "argus-io",
+            "argus-metrics",
         ],
     ),
     // The engine only behind the native editor feature (ADR 0003), so the
     // player and its WASM build never link the physics stack.
-    Rule::new("argus-gui", &["argus-core", "argus-io"]).optional_only(&["argus-engine"]),
+    Rule::new("argus-gui", &["argus-core", "argus-io", "argus-metrics"])
+        .optional_only(&["argus-engine"]),
 ];

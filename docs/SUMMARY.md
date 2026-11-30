@@ -21,3 +21,6 @@
   - [0014. Units and reference frames in the type system](adr/0014-units-and-frames-in-types.md)
   - [0015. Licence exception for TLS root certificates](adr/0015-tls-root-certificates-licence.md)
   - [0016. Performance gate: numerical truth for the whole population](adr/0016-performance-gate.md)
+  - [0017. Discrete-event engine with a total event order](adr/0017-discrete-event-engine.md)
+  - [0018. Run directory format](adr/0018-run-directory-format.md)
+  - [0019. Metrics in their own core-only crate](adr/0019-metrics-crate.md)

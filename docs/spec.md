@@ -42,7 +42,7 @@ added later without touching the engine.
 | Sensor | Measurements | Detection model |
 |---|---|---|
 | Monostatic radar | range, range-rate, azimuth, elevation | radar equation, SNR ∝ RCS / R⁴, probabilistic detection, field of regard, max range |
-| Optical telescope | right ascension, declination (angles only) | apparent magnitude from size, albedo and phase angle vs. limiting magnitude; target sunlit (Earth shadow), observer in darkness |
+| Optical telescope | right ascension, declination (angles only) | apparent magnitude from size, albedo and phase angle vs. limiting magnitude; target sunlit (cylindrical Earth shadow), observer in darkness (Sun elevation ≤ −12°, configurable per sensor) |
 
 All sensors: elevation mask, per-station random weather (cloud cover for
 optics), white noise, constant per-sensor biases, tropospheric refraction.
@@ -66,8 +66,8 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | Third body | Sun, Moon (ANISE ephemerides) | — |
 | SRP | cannonball, Earth shadow | — |
 
-- Initial truth states come from SGP4 at each element set's epoch (the
-  gate starts them at the run start instead; open, see ADR 0016).
+- Initial truth states come from SGP4 at the run start, then are
+  transformed to GCRF (ADR 0016).
 - Integrator: DOP853 with adaptive step (`differential-equations`, ADR 0012).
 - Both models are configurable per scenario; model mismatch is intentional
   and absorbed by filter process noise.
@@ -101,13 +101,14 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | Crate | Responsibility | May depend on |
 |---|---|---|
 | `argus-core` | domain types, time and units, traits (`Sensor`, `Propagator`, `Estimator`, `Tasker`), replay format types | — (no I/O, no GUI) |
+| `argus-metrics` | metrics over run records (coverage, revisit; later catalog quality) | core |
 | `argus-astro` | adapters over ANISE, hifitime, sgp4; force models; propagator | core |
 | `argus-sensors` | radar and optical models, detection, noise, biases | core, astro |
 | `argus-catalog` | IOD, batch LS, UKF/EKF, association, tasking, object life cycle | core, astro |
-| `argus-engine` | deterministic discrete-event simulation | core, astro, sensors, catalog |
-| `argus-io` | scenario files, CCSDS (TDM, OEM, OPM), Parquet, replay files, reports, data manifest | core |
+| `argus-engine` | deterministic discrete-event simulation | core, astro, sensors, catalog, metrics |
+| `argus-io` | scenario files, CCSDS (TDM, OEM, OPM), Parquet, replay files, reports, data manifest | core, metrics |
 | `argus-cli` | command line: run, report, scenario check, propagate, data fetch/verify | all except gui |
-| `argus-gui` | Bevy + bevy_egui player and editor | core, io (player); engine only for native interactive mode |
+| `argus-gui` | Bevy + bevy_egui player and editor | core, io, metrics (player); engine only for native interactive mode |
 
 The dependency rule is checked automatically in CI. The GUI player never
 depends on the physics stack, which keeps the WASM bundle small and makes
@@ -116,7 +117,8 @@ the player independently testable.
 ### 3.2 Determinism
 
 Same scenario + same seed ⇒ byte-identical outputs, regardless of thread
-count.
+count. The one exception is `timings.json`, which holds wall-clock timings
+(§4).
 
 - Every random stream is derived from the seed and stable identifiers
   (object, sensor, step) using a counter/stream-based RNG; no shared RNG.
@@ -129,6 +131,61 @@ count.
 TOML with a mandatory `schema_version`, deserialised with serde and
 validated with `miette` diagnostics that point to the offending line and
 column.
+
+Format v1:
+
+```toml
+schema_version = 1
+name = "baseline"
+seed = 42
+start = "2026-12-01T00:00:00 UTC"   # hifitime Epoch::from_str
+duration = "7d"                      # humantime, no space: "36h", "20s"
+
+[catalog]
+snapshot = "sample"                  # or a snapshot file name in the data directory
+sha256 = "…"                         # optional, verified when given
+
+[population]                         # optional
+classes = ["LEO", "GEO"]
+norad = [25544]
+limit = 1000
+
+[truth]
+model = "numerical"                  # or "sgp4"
+
+[engine]                             # optional; tuning, documented as such
+window = "1h"
+step = { leo = "20s", meo = "120s", geo = "600s" }
+peak_search = true
+
+[network]
+include = ["../networks/public.toml"]   # relative to the including file
+exclude = ["fylingdales"]
+
+[[sensor]]
+id = "exmouth-radar"
+kind = "radar"                       # or "optical"
+latitude_deg = -21.82
+longitude_deg = 114.17
+altitude_km = 0.0
+min_elevation_deg = 5.0
+max_range_km = 5000.0
+azimuth_deg = [270.0, 90.0]          # optional sector, clockwise
+elevation_deg = [5.0, 90.0]          # optional band
+sun_elevation_max_deg = -12.0        # optical only; default -12
+source = "https://…"                 # optional attribution
+```
+
+- A network file has only `schema_version = 1` and `[[sensor]]` entries.
+  Nested includes are an error.
+- Sensor order: included sensors in include order, then `exclude`, then
+  inline sensors. The resolved list is sorted by `id`, and a sensor's index
+  is its position in it.
+- Every table rejects unknown fields; errors carry spans in the right file.
+- The scenario hash (SHA-256 over the canonical JSON of the resolved
+  scenario) ignores formatting and include layout.
+- Engine settings change output bytes, so they live in the scenario, which
+  is hashed, and not on the command line.
 
 ### 3.4 External data
 
@@ -153,19 +210,28 @@ is committed for tests and the demo. CI caches the data directory.
 
 Populations propagate in lockstep over time windows (~1 h), so memory stays
 flat and only passes are kept. Visibility is sampled on a coarse step per
-regime (LEO 20 s, MEO 120 s, GEO and above 600 s) and pass boundaries are
-refined by bisection to 1 s (ADR 0013). Geometric sensor model: elevation
-mask, maximum range, azimuth/elevation field of regard; optical sensors also
-need observer darkness and a sunlit target. Regimes follow the ESA space
-environment report classification.
+mean-motion band (LEO above 11.25 rev/day: 20 s; MEO: 120 s; GEO and above,
+at or below 1.1 rev/day: 600 s). These bands only pick the step and are
+independent of the ESA orbit classes used in reports. Between samples the
+state is interpolated by cubic Hermite, using position and velocity at both
+ends. Pass boundaries are refined by bisection to 1 s. Where neither end of
+an interval is visible but the elevation rate rises at the start and falls
+at the end, a peak search (golden section for the elevation maximum) finds
+hidden passes that the samples miss (ADR 0013). A pass open at the end
+of a window continues in the next, so a pass is recorded once. Geometric
+sensor model: elevation mask, maximum range, azimuth/elevation field of
+regard; optical sensors also need observer darkness and a sunlit target.
+Orbit classes follow the full ESA space environment report classification.
 
 ## 4. Outputs and metrics
 
 - Measurements: CCSDS TDM. Orbits: CCSDS OEM/OPM with covariance.
-- A run directory: `run.json` (Argus version, scenario and catalog hashes,
-  seed, timings, hardware), `passes.parquet`, `metrics.json`, `report.md`,
-  `report.html` (inline SVG charts). Parquet is pure Rust (`snap`), so it
-  also builds for WASM. Replay files for the GUI.
+- A run directory (ADR 0018): `run.json` (Argus version, scenario and
+  catalog hashes, seed; no timings), `objects.parquet`, `passes.parquet`,
+  `metrics.json`, `report.md`, `report.html` (inline SVG charts) and
+  `timings.json` (timings and hardware, the only non-deterministic file).
+  Parquet is pure Rust (`snap`), so it also builds for WASM. Replay files
+  for the GUI move to M2.
 - A run report (HTML and Markdown) with:
   - coverage and revisit time per orbital regime (LEO / MEO / GEO);
   - catalog completeness over time;

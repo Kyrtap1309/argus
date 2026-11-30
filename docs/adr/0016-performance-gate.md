@@ -83,15 +83,6 @@ fallback of §2.3 is not needed.
   snapshot changes the counts but should stay within the same order of
   magnitude.
 
-## Open question
-
-The gate, like `Population::from_elements`, starts truth by running SGP4 to
-the run start. Spec §2.3 says initial truth states come from SGP4 at each
-element set's epoch. Following the spec adds numerical integration over each
-element set's age before the run starts: up to 30 days for the Space-Track
-query, which only asks for epochs in the last 30 days. That cost is not in
-the measured times. The M1b plan decides which to follow.
-
 ## Amendments
 
 - 2026-11-30: re-run after the force model dropped `powf` and windows
@@ -101,3 +92,7 @@ the measured times. The M1b plan decides which to follow.
 - 2026-11-30: re-run with the patched integrator (ADR 0012), which no
   longer re-evaluates the interpolant to correct it. Same counts; 41.6 s →
   39.8 s on 8 threads, 28.5 s → 27.4 s on 20.
+- 2026-11-30: the open question (SGP4 at the run start or at each element
+  set's epoch) is closed in favour of the run start, and spec §2.3 now says
+  so. Model mismatch between SGP4 and the numerical truth is intended, and
+  integrating up to 30 days of element age buys nothing for the metrics.

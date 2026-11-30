@@ -196,6 +196,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "argus-metrics"
+version = "0.1.0"
+
+[[package]]
 name = "argus-sensors"
 version = "0.1.0"
 
