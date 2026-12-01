@@ -74,13 +74,11 @@ match when they are at most the 1 s boundary tolerance apart, which counts
 grazing passes of zero length as found. The boundary test asserts its
 tolerances and prints only the pass counts.
 
-The missed-pass target of 0.1 % holds for radars without azimuth sectors:
-the peak search recovers passes hidden between samples by the elevation
-curve. Passes cut short by a sector edge, the range limit or darkness are
-not searched for, so the public network, with seven sectored radars and
-three optical sensors, misses 0.276 % at the 20 s LEO step (0.619 % at
-40 s). ADR 0013 records the full tables, the snapshot hash and the
-breakdown by sensor. A related test, `short_pass_between_samples_is_found`,
+The peak search recovers passes hidden between samples by the elevation
+curve only. Passes cut short by a sector edge, the range limit or darkness
+are not searched for, which is why the public network misses the target.
+[ADR 0013](adr/0013-visibility-sampling.md) records the measurements, the
+snapshot hash and the breakdown by sensor. A related test, `short_pass_between_samples_is_found`,
 places a 9.4 s overhead pass between two 20 s samples: the peak search
 finds it, and the run without it misses it.
 

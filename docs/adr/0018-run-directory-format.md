@@ -30,8 +30,7 @@ A run directory holds:
   so equal data gives equal bytes.
 - Sort orders are total: objects by NORAD id; passes by
   `(start_tai_ns, norad, sensor_index)`.
-- Only `timings.json` may differ between runs. Replay files for the GUI
-  move to M2.
+- Replay files for the GUI move to M2.
 - Every file is written to a temporary file in the same directory, flushed
   and renamed over its name, so a reader never sees a half-written file.
 - `run.json` is the mark of a complete run. Writing a run first removes an
@@ -45,8 +44,9 @@ A run directory holds:
   `report.html` from the Parquet files. `argus report A --compare B` writes
   `comparison.json` (one row per scope and metric: the value in A and in
   B, `null` where a run lacks the class or sensor, the difference and the
-  relative difference), `report.md` and `report.html` into `A/compare-<name of B>`
-  by default, or `--out DIR`; a run directory is refused as the output.
+  relative difference), `report.md` and `report.html` into
+  `A/compare-<name of B>` by default, or `--out DIR`; a run directory is
+  refused as the output.
 
 ## Consequences
 
@@ -58,7 +58,5 @@ A run directory holds:
   and builds for `wasm32-unknown-unknown`, so the run format can be read in
   the browser. `argus-io` as a whole does not build for wasm32 yet: its
   data fetching links `ureq`. M2 puts that behind a cargo feature so the
-  WASM player can use the run and report code. On wasm32 its hasher (`ahash`)
-  seeds itself at compile time through `const-random`, whose proc macro
-  uses `tiny-keccak` (CC0-1.0, a public-domain dedication); `deny.toml`
-  allows CC0-1.0 for that crate only.
+  WASM player can use the run and report code. The licence exception this
+  needs is in `deny.toml`.

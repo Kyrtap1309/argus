@@ -44,11 +44,11 @@ every table rejects unknown fields.
 schema_version = 1                  # required, and must be 1
 name = "baseline"                   # names the default output directory
 seed = 42                           # seed of every random choice in a run
-start = "2026-11-30T00:00:00 UTC"   # a time hifitime can parse
+start = "2026-11-30T00:00:00 UTC"   # UTC, between about 1608 and 2192
 duration = "1d"                     # a whole number and one unit: s, m, h or d
 
 [catalog]
-snapshot = "sample"                 # "sample", or a snapshot file name in the data directory
+snapshot = "sample"                 # "sample", or the file name of a snapshot in the data directory
 # sha256 = "…"                      # optional, snapshot files only; checked when given
 
 [population]                        # optional; no table means every object
@@ -84,7 +84,7 @@ source = "https://…"                # optional attribution
 
 Details:
 
-- **Durations** (`duration`, `window`, the steps) are a positive whole
+- **Durations** (`duration`, `window`, the steps). A positive whole
   number followed by `s`, `m`, `h` or `d`, with no space: `"20s"`, `"36h"`,
   `"7d"`. Fractions and compound forms such as `"1h30m"` are rejected.
 - **Population.** `classes` and `norad` both apply when both are given; the
@@ -100,52 +100,17 @@ Details:
   pass boundaries are bisected to 1 s, and the peak search finds short
   passes that fall between samples
   ([ADR 0013](../adr/0013-visibility-sampling.md)). Every step must be at
-  most a day and divide the window. These settings change the results, so they are part of the
-  scenario and its hash and are not command-line options.
+  most a day and divide the window. These settings change the results, so
+  they are part of the scenario and its hash, not command-line options.
 - **Sensors.** A radar sees a target above its elevation mask, within its
   range, its azimuth sector and its elevation band. An optical sensor also
   needs a dark site (Sun elevation at most `sun_elevation_max_deg`, default
   −12°) and a sunlit target (outside the cylindrical Earth shadow). An
   azimuth sector runs clockwise, so `[270.0, 90.0]` covers the northern
   half; `[0.0, 360.0]` is the full circle.
-- **Sensor ids** must be unique across the scenario and its networks. The
-  sensors are sorted by id after the includes, `exclude` and the inline
-  sensors are applied; a sensor's position in that list is its index.
-- The **scenario hash** is the SHA-256 of the resolved scenario's canonical
-  JSON. Comments, formatting and the split into network files do not
-  change it.
-
-`argus scenario check` loads the scenario as `argus run` does, without the
-data directory, and checks:
-
-- the TOML syntax, `schema_version = 1` in the scenario and in every
-  network file, and no unknown or missing keys in any table;
-- `start`: a time hifitime can parse, within the range of a file time
-  (about 1608 to 2192);
-- `duration`, `window` and the steps: a positive whole number and a unit;
-  every step is at most a day and divides the window, the checks the engine
-  applies;
-- `[catalog]`: `snapshot` is `"sample"` or a plain file name (no path);
-  `sha256`, if given, is 64 hexadecimal digits and is not used with the
-  sample;
-- `[population]`: every class is an ESA orbit class code, `classes` and
-  `norad` are not empty lists, and `limit` is positive;
-- `[network]`: every include can be read (relative to the including
-  file), no network file has a `[network]` table of its own, and every
-  `exclude` names an included sensor, once;
-- sensor ids are unique across the scenario and its networks, and at least
-  one sensor is left;
-- each sensor's values, with the checks the sensor models apply when
-  `argus run` builds them: every number finite; latitude within ±90° and
-  longitude within −180° to 360°; `min_elevation_deg` within −5° to 90°;
-  `max_range_km` positive; `azimuth_deg` bounds within 0° to 360° and not
-  the same direction (zero width), `[0.0, 360.0]` being the full circle;
-  `elevation_deg` bounds within ±90°, and something visible between the
-  higher of the mask and the band's lower bound and the band's upper bound;
-  `sun_elevation_max_deg` within ±90° and only on optical sensors.
-
-It does not check that a catalog snapshot exists or matches its `sha256`,
-or that the data files are present; `argus run` does.
+- **Sensor ids.** They must be unique across the scenario and its networks.
+- **Scenario hash.** The SHA-256 of the resolved scenario's canonical JSON.
+  Comments, formatting and the split into network files do not change it.
 
 ## Networks
 
@@ -171,6 +136,13 @@ argus scenario check assets/scenarios/baseline.toml
 ```text
 ok: baseline, 12 sensors, 2026-11-30T00:00:00Z to 2026-12-01T00:00:00Z
 ```
+
+It loads the scenario and its network files as `argus run` does and checks
+the TOML syntax, unknown and missing keys, value ranges (the ones noted in
+the example above), unique sensor ids, that every `exclude` names an
+included sensor once, that at least one sensor is left, and the `[engine]`
+steps. It needs no data directory, so it does not check that a catalog
+snapshot exists or matches its `sha256`; `argus run` does.
 
 A problem is reported in the file where it is, with the offending value
 underlined. A misspelt key, value, `exclude` id or orbit class gets the
@@ -216,16 +188,15 @@ the ephemeris cover the whole period, and stops otherwise:
 ```
 
 - `--out DIR` names the run directory. Without it, the run goes to
-  `runs/<name>-<UTC time the command started, YYYYMMDDTHHMMSSZ>`, relative to the
+  `runs/<name>-<UTC time the command started, YYYYMMDDTHHMMSSZ>` in the
   current directory, where `<name>` is the scenario name in lowercase ASCII
   letters and digits joined by `-`.
-- An existing output directory is refused. `--force` replaces it, but only
-  if it is empty, is an Argus run directory (it holds `run.json`) or holds
-  only what a failed run left, and never if it is the current directory
-  or contains it. A file, or a directory `--force` would not replace, is
-  refused with or without `--force`. The whole directory
-  is removed first, including any `compare-*` comparisons that
-  `argus report` wrote into it.
+- An existing output directory is refused unless `--force` is given.
+  `--force` replaces only an empty directory, an Argus run directory (one
+  with `run.json`) or what a failed run left, and never the current
+  directory or one containing it; a file or any other directory is refused
+  even with `--force`. The whole directory is removed first, including any
+  `compare-*` comparisons that `argus report` wrote into it.
 - `--threads N` sets the number of worker threads (default: one per CPU).
   The results do not depend on it.
 
@@ -248,11 +219,9 @@ not recorded, only file names. Reports show UTC to the second.
 
 The same scenario, data and Argus version give byte-identical files on any
 number of threads, except `timings.json`
-([ADR 0007](../adr/0007-deterministic-parallel-simulation.md),
-[ADR 0018](../adr/0018-run-directory-format.md)); CI checks this on Linux,
-Windows and macOS. Each file is written to a temporary file and renamed
-into place, so a reader never sees a half-written file. Reading
-`run.json` back verifies the scenario's SHA-256 against its contents.
+([ADR 0007](../adr/0007-deterministic-parallel-simulation.md)); CI checks
+this on Linux, Windows and macOS. [ADR 0018](../adr/0018-run-directory-format.md)
+describes how the files are written and what marks a complete run.
 
 ## Metrics
 
@@ -262,35 +231,36 @@ and for all objects. Passes are clipped to the run period. Rejected objects
 (those that drop out, for example by re-entering) count in every
 denominator; their passes before rejection count.
 
-- **Seen:** the share of objects with at least one pass.
-- **Fewer than two passes:** the share of objects with fewer than two
-  passes after overlapping and touching passes of the object, across all
-  sensors, are merged into one.
-- **Visible time:** the mean over objects of the time at least one sensor
-  sees the object, as a share of the run period.
+- **Seen** (`seen_share`). The share of objects with at least one pass.
+- **Fewer than two passes** (`fewer_than_two_share`). The share of objects
+  with fewer than two passes after overlapping and touching passes of the
+  object, across all sensors, are merged into one.
+- **Visible time** (`visible_time_share`). The mean over objects of the
+  time at least one sensor sees the object, as a share of the run period.
 - **Gaps.** A gap is a stretch of the run period in which no sensor sees
   an object, after its passes are merged: the stretch from the run start
   to the first pass, those between passes, and the one from the last pass
   to the run end, each counted only if it is longer than zero. An object
   never seen has one gap, the whole period. With `N` objects in the class
   and a run period `T`:
-  - **Mean wait** (`mean_wait_s`): Σ g² / (2 · N · T) over every gap `g`
-    of every object of the class. It is the mean, over a random instant of
-    the period and a random object, of the time until some sensor next sees
-    the object; a gap that runs to the end of the period is counted up to
-    the end. It is the headline figure for how quickly the network gets
-    back to an object.
-  - **Max gap** (`max_gap_median_s`, `max_gap_p95_s`): each object's
+  - **Mean wait** (`mean_wait_s`). Σ g² / (2 · N · T) over every gap `g`
+    of every object of the class: from a random instant of the period and
+    a random object, the mean time until some sensor next sees the object,
+    with a gap that runs to the end of the period counted up to the end.
+    This is the headline figure for how quickly the network gets back to
+    an object.
+  - **Max gap** (`max_gap_median_s`, `max_gap_p95_s`). Each object's
     longest gap, then the nearest-rank median and 95th percentile over the
     objects (the value of rank ⌈p/100 · N⌉).
   - **Time in gaps over 1 h and 6 h** (`gap_over_1h_share`,
-    `gap_over_6h_share`): the summed length of the gaps longer than 3 600 s
+    `gap_over_6h_share`). The summed length of the gaps longer than 3 600 s
     (21 600 s), divided by N · T.
 
   Adding a pass never makes any of these worse, so one more sensor can only
   lower or keep them. They are 0 for a class with no objects or an empty
   period; a class absent from the run does not appear.
-- **Gap count by length** (`gap_lengths`): the gaps between consecutive
+- **Gap count by length** (`gap_lengths`: `count`, `max_s`, `histogram`).
+  The gaps between consecutive
   merged passes only (not the stretches at the run edges), pooled over the
   objects: their number, the longest, and a histogram with fixed bins with
   lower edges 0, 60, 300, 900, 1 800, 3 600, 7 200, 14 400, 28 800 and
@@ -298,10 +268,12 @@ denominator; their passes before rejection count.
   gaps, not waiting time: a new sensor that splits one 90 min gap into two
   of 45 min raises the count of shorter gaps while the wait drops. `null`
   when the class has no gaps between passes.
-- **Sensor use:** per sensor, the number of passes and the busy time (the
-  union of its passes) with its share of the period.
+- **Sensor use** (`sensors`: `passes`, `busy_s`, `busy_share`). Per
+  sensor, the number of passes and the busy time (the union of its passes)
+  with its share of the period.
 
-In `metrics.json` shares are fractions (0.98) and durations are seconds.
+In `metrics.json` the per-class metrics sit under `all` and `by_class`,
+shares are fractions (0.98) and durations are seconds.
 The reports show percentages, durations down to the smallest non-zero unit
 (`1 h 25 min 43 s`, `2 h`, `1 d`), counts grouped in threes with a narrow
 no-break space (`2 063`) and the minus sign `−`. All objects (`all`) come

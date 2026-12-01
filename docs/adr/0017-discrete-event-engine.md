@@ -14,8 +14,7 @@ in which events are handled cannot depend on insertion order or scheduling.
 
 - The engine keeps an event queue ordered by
   `(tai_ns, kind_rank, norad, sensor_index)`. Every key is an integer, so
-  the order is total. A `WindowStart` has the key `(tai_ns, 0, 0, 0)`:
-  NORAD id 0 and sensor index 0.
+  the order is total. A `WindowStart` has the key `(tai_ns, 0, 0, 0)`.
 - Equal keys cannot occur: there is one window start per instant, and one
   pass start and one pass end per object, sensor and instant. The queue
   still numbers pushes and breaks ties by that sequence number, but only
@@ -42,6 +41,6 @@ in which events are handled cannot depend on insertion order or scheduling.
 - 2026-12-01: kind ranks are `WindowStart` 0, `PassStart` 1, `PassEnd`
   2. Ranking ends first would handle the end of a zero-length pass (a
   grazing pass the peak search finds as a single instant, or a pass that
-  starts at the run end and is closed there) before its start. Two passes of the same object and sensor never touch, because
-  contiguous visibility is one pass, so ranking starts first is always
-  correct. A `WindowStart` at the same instant still comes first.
+  starts at the run end and is closed there) before its start. Two passes
+  of the same object and sensor never touch, because contiguous visibility
+  is one pass, so ranking starts first is always correct. A `WindowStart` at the same instant still comes first.

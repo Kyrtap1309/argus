@@ -25,9 +25,10 @@ allow = [
 name = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
 
-# ADR 0018: parquet's hasher (ahash) seeds itself at compile time on wasm32
-# through const-random, whose build-time proc macro uses tiny-keccak. CC0 is
-# a public-domain dedication; allowed for this crate only.
+# The run format (ADR 0018) uses parquet, whose hasher (ahash) seeds itself
+# at compile time on wasm32 through const-random, whose build-time proc macro
+# uses tiny-keccak. CC0 is a public-domain dedication; allowed for this crate
+# only.
 [[licenses.exceptions]]
 name = "tiny-keccak"
 allow = ["CC0-1.0"]

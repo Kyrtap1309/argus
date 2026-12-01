@@ -12,7 +12,7 @@ at a given time.
 
 ## Decision
 
-As amended below; the amendments keep the history.
+The amendments below record how this decision was reached.
 
 - Propagate all objects in lockstep over time windows (~1 h); compute
   visibility per window and keep only passes. A pass open at the end of a
@@ -29,51 +29,29 @@ As amended below; the amendments keep the history.
   tolerance of 1 s.
 - A peak search finds passes hidden between samples: on an interval where
   neither end is visible but the elevation rate rises at the start and
-  falls at the end, a golden-section search finds the elevation maximum.
+  falls at the end, a golden-section search finds the elevation maximum;
+  if it is visible, bisection gives the pass start and end.
 - The window, the per-band steps and `peak_search` are the scenario's
   `[engine]` keys (spec §3.3); they change output bytes, so they are
-  hashed with the scenario and are not command-line options. The boundary
-  tolerance is not a scenario key: it is fixed at 1 s.
+  hashed with the scenario and are not command-line options. Defaults:
+  window 1 h, the steps above, peak search on. The boundary tolerance is
+  not a scenario key: it is fixed at 1 s.
 
 ## Consequences
 
 - Memory is independent of run length; the window loop matches the
   discrete-event engine and future tasking.
-- Passes shorter than the coarse step can be missed. With the peak search
-  on, the M1b measurement (amendment below) found no reference pass missed
-  at a 20 s or a 40 s LEO step; without it, 0.015 % at 20 s and 0.040 %
-  at 40 s (1 000 objects). That holds only for what was measured: radars
-  with a 6 000 km range, no field-of-regard sectors and no optical
-  sensors. The peak search recovers only passes hidden by elevation;
-  passes hidden by range, a sector or lighting (optical darkness) are
-  not recovered, so such sensors can still lose short passes at 40 s.
-  The 2026-12-01 re-run with the public network confirms it: with
-  sectors and optical sensors, B misses 0.62 % at 40 s and 0.28 % at
-  20 s (at 20 s all at sectored radars and optical sensors).
+- Passes shorter than the coarse step can be missed. The peak search
+  recovers passes hidden by elevation only, not by range, a sector or
+  darkness. Against a 1 s reference (amendments), the default steps miss
+  none with all-sky radars and 0.28 % with the public network, all at
+  sectored radars and optical sensors.
 
 ## Amendments
 
-- 2026-11-30: M1b decisions.
-  - Between samples the state is interpolated by cubic Hermite from
-    position and velocity at both ends; bisection to 1 s works on that
-    interpolant, not on new propagation.
-  - A peak search finds hidden passes that the samples miss. On an
-    interval where neither end is visible but the elevation rate rises at
-    the start and falls at the end, a golden-section search finds the
-    elevation maximum; if it is visible, bisection gives the pass start and
-    end. It mitigates the misses measured below and is
-    switched by `peak_search` in the scenario. Refining the peak inside a
-    known pass is a separate step.
-  - Sample steps are chosen by mean-motion band: LEO above 11.25 rev/day,
-    GEO and above at or below 1.1 rev/day, MEO in between. The bands are
-    independent of the ESA orbit class used in reports.
-  - A pass open at the end of a window carries into the next, so passes
-    are not split at window edges.
-  - Window, per-band steps and `peak_search` live in the scenario `[engine]`
-    section, not on the command line. They change output bytes, so they are
-    hashed with the scenario (spec §3.3). Defaults: window 1 h, steps LEO
-    20 s, MEO 120 s, GEO 600 s. The boundary tolerance, 1 s, is fixed in
-    the engine and is not an `[engine]` key.
+- 2026-11-30: M1b decisions (Hermite interpolation, the peak search, the
+  mean-motion bands, passes carried across windows, the `[engine]` keys);
+  they are folded into the Decision above.
 - 2026-11-30: passes missed by coarse sampling, measured.
   - `cargo run --release -p xtask -- pass-loss` runs one LEO population
     (mean motion above 11.25 rev/day, the first N by NORAD id) for 24 h

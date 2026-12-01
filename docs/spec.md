@@ -73,14 +73,10 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
   and absorbed by filter process noise.
 - SGP4 is also used for cheap pre-screening of visibility before precise
   propagation.
-- **Performance gate (M1a):** truth propagation plus visibility for the
-  Space-Track population topped up to 40k, on 8 and 20 threads. Met with
-  the numerical truth model: 42 s on 8 threads (ADR 0016).
-- **Performance gate (M1b):** the full run as `argus run` does it
-  (population initialisation, the engine with pass bisection and the peak
-  search, the run files, the metrics and the report) over the same
-  population, the 20-radar test network and 7 days: 120.8 s on 8 threads,
-  about 20 % of the §5 budget (ADR 0016).
+- **Performance gate:** the full run as `argus run` does it, over the
+  Space-Track population topped up to 40k, the 20-radar test network and
+  7 days, on 8 and 20 threads (§5). Met with the numerical truth model
+  ([ADR 0016](adr/0016-performance-gate.md)).
 
 ### 2.4 Orbit determination
 
@@ -135,65 +131,21 @@ count. The one exception is `timings.json`, which holds wall-clock timings
 
 TOML with a mandatory `schema_version`, deserialised with serde and
 validated with `miette` diagnostics that point to the offending line and
-column.
+column (ADR 0009). [Running scenarios](usage/run.md#scenario-files) has an
+annotated example of format v1, which a test checks.
 
-Format v1 (the example passes `argus scenario check`; a test checks it):
-
-```toml
-schema_version = 1
-name = "baseline"
-seed = 42
-start = "2026-12-01T00:00:00 UTC"   # hifitime Epoch::from_str
-duration = "7d"                      # a whole number and a unit s, m, h or d, no space: "36h", "20s"
-
-[catalog]
-snapshot = "sample"                  # or a snapshot file name in the data directory
-# sha256 = "…"                       # snapshot files only; verified when given
-
-[population]                         # optional
-classes = ["LEO", "GEO"]
-norad = [25544]
-limit = 1000
-
-[truth]
-model = "numerical"                  # or "sgp4"
-
-[engine]                             # optional; tuning, documented as such
-window = "1h"
-step = { leo = "20s", meo = "120s", geo = "600s" }
-peak_search = true
-
-[network]                            # optional
-include = ["../networks/public.toml"]   # relative to the including file
-exclude = ["fylingdales-uewr"]          # ids of included sensors
-
-[[sensor]]                           # optional; any number
-id = "exmouth-radar"
-kind = "radar"                       # or "optical"
-latitude_deg = -21.82                # within ±90
-longitude_deg = 114.17               # east, within -180 to 360
-altitude_km = 0.0
-min_elevation_deg = 5.0              # -5 to 90
-max_range_km = 5000.0                # optional, positive; no limit when absent
-azimuth_deg = [270.0, 90.0]          # optional sector, clockwise, bounds 0 to 360
-elevation_deg = [5.0, 90.0]          # optional band, bounds within ±90
-# sun_elevation_max_deg = -12.0      # optical only, within ±90; default -12
-source = "https://…"                 # optional attribution
-```
-
+- Top-level keys: `schema_version`, `name`, `seed`, `start`, `duration`.
+  Tables: `[catalog]`, `[truth]`, and the optional `[population]`,
+  `[engine]`, `[network]` and `[[sensor]]`.
+- Durations are a positive whole number and a unit `s`, `m`, `h` or `d`,
+  with no space.
 - A network file has only `schema_version = 1` and `[[sensor]]` entries.
   Nested includes are an error.
 - A scenario needs at least one sensor, from its networks or inline.
-- Sensor order: included sensors in include order, then `exclude`, then
-  inline sensors. The resolved list is sorted by `id`, and a sensor's index
-  is its position in it.
-- Sensor values are checked when the scenario is loaded, with the same
-  checks the sensor models apply: every number finite, latitude within
-  ±90°, longitude within −180° to 360°, elevation mask within −5° to 90°,
-  a positive range, sector bounds within 0° to 360° and a sector of
-  non-zero width, band bounds within ±90° and something visible between
-  the mask (or the band's lower bound) and the band's upper bound, a Sun
-  limit within ±90° and only on optical sensors.
+- Sensors are sorted by `id`; a sensor's index is its position in that
+  list.
+- Sensor values are checked when the scenario is loaded, with the checks
+  the sensor models apply.
 - Every table rejects unknown fields; errors carry spans in the right file.
 - The scenario hash (SHA-256 over the canonical JSON of the resolved
   scenario) ignores formatting and include layout.
@@ -225,27 +177,22 @@ is committed for tests and the demo. CI caches the data directory.
 
 Populations propagate in lockstep over time windows (~1 h), so memory stays
 flat and only passes are kept. Visibility is sampled on a coarse step per
-mean-motion band (LEO above 11.25 rev/day: 20 s; MEO: 120 s; GEO and above,
-at or below 1.1 rev/day: 600 s). These bands only pick the step and are
-independent of the ESA orbit classes used in reports. Between samples the
-state is interpolated by cubic Hermite in GCRF, using position and velocity
-at both ends, and rotated to ITRF with the Earth's rotation. Pass
-boundaries are refined by bisection to 1 s, a fixed tolerance that is not
-a scenario key. Where neither end of an interval is visible but the
-elevation rate rises at the start and falls at the end, a peak search (golden section for the elevation maximum) finds
-hidden passes that the samples miss (ADR 0013). A pass open at the end
-of a window continues in the next, so a pass is recorded once. Geometric
-sensor model: elevation mask, maximum range, azimuth/elevation field of
-regard; optical sensors also need observer darkness and a sunlit target.
-Orbit classes follow the full ESA space environment report classification.
+mean-motion band (independent of the ESA orbit classes used in reports),
+interpolated between samples, and pass boundaries are bisected to a fixed
+1 s; a peak search finds passes hidden between samples. A pass open at the
+end of a window continues in the next, so a pass is recorded once.
+[ADR 0013](adr/0013-visibility-sampling.md) holds the steps, the bands and
+the methods. Geometric sensor model: elevation mask, maximum range,
+azimuth/elevation field of regard; optical sensors also need observer
+darkness and a sunlit target. Orbit classes follow the full ESA space
+environment report classification.
 
 ## 4. Outputs and metrics
 
 - Measurements: CCSDS TDM. Orbits: CCSDS OEM/OPM with covariance.
 - A run directory (ADR 0018): `run.json` (Argus version, the full
   resolved scenario with its hash, the catalog and data-file hashes; no
-  timings; written last, as the mark of a complete run),
-  `objects.parquet`, `passes.parquet`, `metrics.json`, `report.md`,
+  timings), `objects.parquet`, `passes.parquet`, `metrics.json`, `report.md`,
   `report.html` (inline SVG charts) and `timings.json` (timings and
   hardware, the only non-deterministic file). The run format's Parquet
   crate is pure Rust (`snap`) and builds for WASM; `argus-io` as a whole

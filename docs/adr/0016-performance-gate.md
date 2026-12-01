@@ -25,8 +25,8 @@ the background population, or the budget is revised.
   (ADR 0013). It uses the truth force model (zonal J2–J6, Harris–Priester
   drag, Sun and Moon, SRP) with DOP853.
 - **Visibility.** Visibility is sampled on the coarse steps only: LEO 20 s,
-  MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s is M1b,
-  so the gate did not include it (added by the 2026-12-01 amendment).
+  MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s came
+  with M1b and is timed since the 2026-12-01 amendment.
 - **Threads.** It runs itself again as a child process with 8 and with 20
   rayon threads. The wall time covers SGP4 initialisation and every window,
   not data loading.
@@ -66,11 +66,10 @@ Numerical truth propagation stays the truth model for the whole population.
 On 8 threads the gate took 42 s, about 7 % of the 600 s budget, so the SGP4
 fallback of §2.3 is not needed.
 
-The 42 s figure is superseded: it is the propagation-and-sampling gate
-after the first 2026-11-30 amendment (41.6 s; 39.8 s after the second, as
-in the table above). The current figure is the full M1b run of the
-2026-12-01 amendment: 120.8 s on 8 threads, about 20 % of the budget. The
-decision stands on either.
+The 42 s figure timed propagation and coarse sampling only (41.6 s, then
+39.8 s after the integrator patch). The full M1b run takes 120.8 s on 8
+threads (2026-12-01 amendment), about 20 % of the budget; the decision
+stands.
 
 ## Consequences
 
@@ -81,8 +80,7 @@ decision stands on either.
   the filters and tasking. Since the 2026-12-01 amendment the gate times
   the full M1b run (pass-boundary bisection, the peak search, the run
   files, the metrics and the report), and the margin on 8 threads is
-  about 5× (600 s / 120.8 s); the coarse-step-only gate before it had
-  about 14×.
+  about 5×; the coarse-step-only gate before it had about 14×.
 - Going from 8 to 20 threads gains only 1.5× for propagation and sampling,
   and 1.14× for the full run. The E-cores and hyper-threads add little.
   More threads will not make up for slower per-object work, so we
@@ -123,8 +121,7 @@ decision stands on either.
   | 8 | 40000 | 35 | 1044023184 | 20711036 | 120.8 |
   | 20 | 40000 | 35 | 1044023184 | 20711036 | 106.2 |
 
-  On 8 threads the full run takes 120.8 s, about 20 % of the 600 s budget,
-  so the decision stands. The sample count and the rejections equal the
-  earlier propagation-only runs. Going from 8 to 20 threads gains only
+  The sample count and the rejections equal the earlier propagation-only
+  runs. Going from 8 to 20 threads gains only
   1.14×, which suggests that more of the run is serial now (event
   release, file writing, metrics and report); the split was not measured.

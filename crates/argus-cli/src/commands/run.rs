@@ -38,8 +38,9 @@ pub(crate) struct RunArgs {
     threads: Option<u16>,
     /// Replace `--out` if it exists. Only an empty directory, an Argus run
     /// directory (one with `run.json`) or what a failed run left is
-    /// replaced, never the current directory or one containing it. The whole directory goes, including
-    /// any `compare-*` comparisons that `argus report` wrote into it.
+    /// replaced, never the current directory or one containing it. The
+    /// whole directory goes, including any `compare-*` comparisons that
+    /// `argus report` wrote into it.
     #[arg(long)]
     force: bool,
 }

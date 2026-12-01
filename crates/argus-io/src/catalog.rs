@@ -65,8 +65,7 @@ pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
 /// The file name of the bundled sample, as `run.json` records it.
 pub const SAMPLE_FILE: &str = "celestrak-sample.json";
 
-/// The bundled 100-object CelesTrak sample, built into the binary; the
-/// file is [`SAMPLE_FILE`].
+/// The raw bytes of [`SAMPLE_FILE`], embedded at compile time.
 const SAMPLE: &[u8] = include_bytes!("../../../assets/catalog/celestrak-sample.json");
 
 /// The bundled 100-object CelesTrak sample (`snapshot = "sample"` in a

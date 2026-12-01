@@ -25,15 +25,9 @@ pub(crate) struct ReportArgs {
     out: Option<PathBuf>,
 }
 
-/// Runs `argus report …`. The metrics are recomputed from the run's
-/// Parquet files.
-///
-/// Without `--compare`, rewrites the run's `metrics.json`, `report.md` and
-/// `report.html`. With it, writes `comparison.json`, `report.md` and
-/// `report.html` into the output directory, replacing those three files
-/// if they exist (they are regenerable), prints the headline differences
-/// to stdout and the warnings about differing inputs to stderr. An output directory that is itself a run
-/// directory (has `run.json`) is refused.
+/// Runs `argus report …`, recomputing the metrics from the runs' Parquet
+/// files. A comparison prints its headline to stdout and the warnings about
+/// differing inputs to stderr.
 ///
 /// # Errors
 ///
