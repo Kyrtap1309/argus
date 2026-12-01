@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 argus-core = { path = "../argus-core" }
+argus-metrics = { path = "../argus-metrics" }
 directories.workspace = true
 miette.workspace = true
 parquet.workspace = true

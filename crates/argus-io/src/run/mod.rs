@@ -10,6 +10,13 @@
 //!   order;
 //! - `timings.json`: wall time and hardware ([`Timings`]).
 //!
+//! [`crate::report::write_report`] later adds `metrics.json`, `report.md`
+//! and `report.html`. [`write_run`] removes those three if an earlier run
+//! left them, since they would describe other data.
+//!
+//! Every file is written to a temporary file in the same directory and then
+//! renamed over its final name, so a reader never sees a half-written file.
+//!
 //! Every file but `timings.json` is a function of the run's inputs only, so
 //! it is byte-identical across rewrites and thread counts (ADR 0007): no
 //! timestamps, paths or host names, and Parquet's `created_by` is the
@@ -24,6 +31,7 @@ mod parquet;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use argus_core::id::NoradId;
@@ -41,6 +49,16 @@ pub const OBJECTS_PARQUET: &str = "objects.parquet";
 pub const PASSES_PARQUET: &str = "passes.parquet";
 /// The name of the wall-time and hardware record.
 pub const TIMINGS_JSON: &str = "timings.json";
+/// The name of the metrics file, written by [`crate::report::write_report`].
+pub const METRICS_JSON: &str = "metrics.json";
+/// The name of the Markdown report, written by
+/// [`crate::report::write_report`].
+pub const REPORT_MD: &str = "report.md";
+/// The name of the HTML report, written by [`crate::report::write_report`].
+pub const REPORT_HTML: &str = "report.html";
+
+/// The files derived from a run's results; [`write_run`] removes stale ones.
+const DERIVED: [&str; 3] = [METRICS_JSON, REPORT_MD, REPORT_HTML];
 
 /// What was run: everything but the results, the timings and the hardware.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +103,14 @@ pub enum RunFileError {
     /// A file cannot be written.
     #[error("cannot write {}", path.display())]
     Write {
+        /// The file.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// A stale file of an earlier run cannot be removed.
+    #[error("cannot remove stale {}", path.display())]
+    Remove {
         /// The file.
         path: PathBuf,
         /// The underlying I/O error.
@@ -172,7 +198,8 @@ pub enum RunFileError {
 
 /// Writes `run.json`, `objects.parquet`, `passes.parquet` and
 /// `timings.json` into `dir`, creating it if needed and replacing files of
-/// those names.
+/// those names. Each file is replaced atomically. A `metrics.json`,
+/// `report.md` or `report.html` left by an earlier run is removed first.
 ///
 /// # Errors
 ///
@@ -193,6 +220,9 @@ pub fn write_run(
         path: dir.to_path_buf(),
         source,
     })?;
+    for name in DERIVED {
+        remove_stale(&dir.join(name))?;
+    }
     write_file(&run_json, json::run_json(&run_json, info, data)?)?;
     let objects = dir.join(OBJECTS_PARQUET);
     write_file(&objects, parquet::objects(&objects, &data.objects)?)?;
@@ -271,11 +301,44 @@ fn check_sensor_ids(path: &Path, sensors: &[SensorRecord]) -> Result<(), RunFile
     Ok(())
 }
 
-fn write_file(path: &Path, bytes: Vec<u8>) -> Result<(), RunFileError> {
-    fs::write(path, bytes).map_err(|source| RunFileError::Write {
+/// Writes `bytes` to `path` atomically: into a temporary file next to it,
+/// flushed to disk, then renamed over `path`. The temporary file is removed
+/// if anything fails.
+pub(crate) fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), RunFileError> {
+    let error = |source| RunFileError::Write {
         path: path.to_path_buf(),
         source,
-    })
+    };
+    let name = path.file_name().map_or_else(
+        || std::ffi::OsString::from("file"),
+        std::ffi::OsStr::to_os_string,
+    );
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(&name);
+    temp_name.push(format!(".{}.tmp", std::process::id()));
+    let temp = path.with_file_name(temp_name);
+    let result = (|| {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(bytes.as_ref())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        // Best effort: the write error is the one worth reporting.
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(error)
+}
+
+/// Removes `path` if it exists.
+fn remove_stale(path: &Path) -> Result<(), RunFileError> {
+    match fs::remove_file(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(RunFileError::Remove {
+            path: path.to_path_buf(),
+            source,
+        }),
+        _ => Ok(()),
+    }
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, RunFileError> {
