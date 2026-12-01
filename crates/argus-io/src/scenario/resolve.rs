@@ -20,6 +20,7 @@ use super::schema::{
     RawCatalog, RawEngine, RawNetwork, RawNetworkFile, RawPopulation, RawScenario, RawSensor,
     RawSensorKind, RawTruthModel, Version,
 };
+use super::suggest;
 use super::{
     CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineField, EngineSettings, EngineSettingsProblem,
     PopulationFilter, SCHEMA_VERSION, Scenario, SensorKind, SensorSpec, SensorSpecProblem,
@@ -115,25 +116,49 @@ fn parse_file<T: DeserializeOwned>(file: &SourceFile) -> Result<T, ScenarioError
     toml::from_str(&file.text).map_err(|err| syntax(file, &err))
 }
 
+/// A TOML or schema error. The file is named in the message only when
+/// there is no location, which would name it; a misspelt key or value gets
+/// the closest expected one as help.
 fn syntax(file: &SourceFile, err: &toml::de::Error) -> ScenarioError {
-    ScenarioError::at(
-        Kind::Syntax,
-        format!(
-            "invalid {}: {}",
-            file.path.display(),
-            err.message().trim_end()
-        ),
-        file,
-        err.span(),
-        "here",
-    )
+    let message = err.message().trim_end();
+    let Some(span) = err.span() else {
+        return ScenarioError::at(
+            Kind::Syntax,
+            format!("invalid {}: {message}", file.path.display()),
+            file,
+            None,
+            "here",
+        );
+    };
+    if let Some((name, expected)) = suggest::unknown_name(message)
+        && let Some(close) = suggest::closest(name, expected.iter().copied())
+    {
+        let what = if message.starts_with("unknown field") {
+            "field"
+        } else {
+            "value"
+        };
+        return ScenarioError::at(
+            Kind::Syntax,
+            format!("unknown {what} `{name}`"),
+            file,
+            Some(span),
+            format!("unknown {what}"),
+        )
+        .with_help(format!("did you mean `{close}`?"));
+    }
+    ScenarioError::at(Kind::Syntax, message, file, Some(span), "here")
 }
 
 fn start(file: &SourceFile, raw: &Spanned<String>) -> Result<Epoch, ScenarioError> {
     let epoch = Epoch::from_str(raw.get_ref()).map_err(|err| {
         ScenarioError::at(
             Kind::Start,
-            format!("invalid start `{}`: {err}", raw.get_ref()),
+            format!(
+                "invalid start `{}`: {}",
+                raw.get_ref(),
+                crate::time::parse_problem(&err)
+            ),
             file,
             Some(raw.span()),
             "not a time",
@@ -270,6 +295,12 @@ fn population(
                     OrbitClass::from_str(code.get_ref()).map_err(|err| {
                         let known: Vec<&str> =
                             OrbitClass::ALL.iter().map(|class| class.code()).collect();
+                        // The codes are upper case; `leo` is as close as `LEO`.
+                        let typo = code.get_ref().to_ascii_uppercase();
+                        let help = match suggest::closest(&typo, known.iter().copied()) {
+                            Some(close) => format!("did you mean `{close}`?"),
+                            None => format!("known classes: {}", known.join(", ")),
+                        };
                         ScenarioError::at(
                             Kind::OrbitClass,
                             err.to_string(),
@@ -277,7 +308,7 @@ fn population(
                             Some(code.span()),
                             "not an ESA orbit class",
                         )
-                        .with_help(format!("known classes: {}", known.join(", ")))
+                        .with_help(help)
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()
@@ -519,13 +550,24 @@ fn sensors(
             .with_help("list each sensor once"));
         }
         let Some(position) = placed.iter().position(|p| p.spec.id.0 == *id) else {
+            let ids = placed.iter().map(|p| p.spec.id.0.as_str());
+            let help = match suggest::closest(id, ids.clone()) {
+                Some(close) => format!("did you mean `{close}`?"),
+                None if placed.is_empty() => "the included networks define no sensors".to_owned(),
+                None => {
+                    let mut ids: Vec<&str> = ids.collect();
+                    ids.sort_unstable();
+                    format!("the included sensors are {}", ids.join(", "))
+                }
+            };
             return Err(ScenarioError::at(
                 Kind::UnknownExclude,
                 format!("exclude names `{id}`, which no included network defines"),
                 main,
                 Some(exclude.span()),
                 "unknown sensor id",
-            ));
+            )
+            .with_help(help));
         };
         placed.remove(position);
     }

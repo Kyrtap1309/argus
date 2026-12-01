@@ -762,6 +762,87 @@ fn core_checks_keep_their_scenario_wording() {
 }
 
 #[test]
+fn diagnostics_name_the_problem_and_suggest_a_fix() {
+    let net = format!(
+        "schema_version = 1\n{}{}",
+        sensor("eglin-fps85", "radar", ""),
+        sensor("cavalier", "radar", "")
+    );
+    let include = format!("{HEAD}\n[network]\ninclude = [\"net.toml\"]\n");
+    // (case, scenario, message, help)
+    let rows = [
+        (
+            "misspelt key",
+            HEAD.replace("duration =", "durration ="),
+            "unknown field `durration`",
+            "did you mean `duration`?",
+        ),
+        (
+            "misspelt key in a table",
+            format!("{HEAD}\n[population]\nlimt = 3\n"),
+            "unknown field `limt`",
+            "did you mean `limit`?",
+        ),
+        (
+            "misspelt value",
+            HEAD.replace("model = \"sgp4\"", "model = \"spg4\""),
+            "unknown value `spg4`",
+            "did you mean `sgp4`?",
+        ),
+        (
+            "misspelt exclude",
+            format!("{include}exclude = [\"eglin-fsp85\"]\n"),
+            "exclude names `eglin-fsp85`, which no included network defines",
+            "did you mean `eglin-fps85`?",
+        ),
+        (
+            "unknown exclude",
+            format!("{include}exclude = [\"ghost\"]\n"),
+            "exclude names `ghost`, which no included network defines",
+            "the included sensors are cavalier, eglin-fps85",
+        ),
+        (
+            "misspelt orbit class",
+            format!("{HEAD}\n[population]\nclasses = [\"leo\"]\n"),
+            "unknown orbit class `leo`",
+            "did you mean `LEO`?",
+        ),
+        (
+            "unknown orbit class",
+            format!("{HEAD}\n[population]\nclasses = [\"XYZ\"]\n"),
+            "unknown orbit class `XYZ`",
+            "known classes: GEO, IGO,",
+        ),
+        (
+            "invalid date",
+            HEAD.replace("2026-12-01T00:00", "2026-13-30T00:00"),
+            "invalid start `2026-13-30T00:00:00 UTC`: not a valid calendar date",
+            "write a UTC time",
+        ),
+        (
+            "invalid hour",
+            HEAD.replace("2026-12-01T00:00", "2026-12-01T25:00"),
+            "invalid start `2026-12-01T25:00:00 UTC`: hour out of range",
+            "write a UTC time",
+        ),
+        (
+            "unknown time scale",
+            HEAD.replace("00:00:00 UTC", "00:00:00 XYZ"),
+            "invalid start `2026-12-01T00:00:00 XYZ`: unknown time scale",
+            "write a UTC time",
+        ),
+    ];
+    for (case, main, message, help) in rows {
+        let err = parse_with(&main, &[("net.toml", &net)]).unwrap_err();
+        assert_eq!(err.to_string(), message, "{case}");
+        let text = render(&err);
+        assert!(text.contains(help), "{case}: no {help:?} in:\n{text}");
+        // The location header names the file; the message does not repeat it.
+        assert!(!err.to_string().contains("main.toml"), "{case}");
+    }
+}
+
+#[test]
 fn duplicate_id_across_a_network_and_the_scenario_names_both_files() {
     let path = fixture("duplicate-across-files.toml");
     let err = scenario::load(&path).unwrap_err();

@@ -230,8 +230,15 @@ fn run_scenario(env: &Environment, scenario: &Scenario) -> (RunData, Vec<Event>)
     let catalog =
         argus_io::catalog::bundled_sample().unwrap_or_else(|e| panic!("bundled sample: {e}"));
     let prepared = build(scenario, &catalog.elements, env).unwrap_or_else(|e| panic!("build: {e}"));
+    let windows = prepared.window_count();
     let mut recorder = Recorder::default();
     let data = run(prepared, env, &mut recorder).unwrap_or_else(|e| panic!("run: {e}"));
+    let starts = recorder
+        .events
+        .iter()
+        .filter(|e| matches!(e, Event::WindowStart { .. }))
+        .count();
+    assert_eq!(u64::try_from(starts).ok(), Some(windows), "window_count");
     (data, recorder.events)
 }
 
@@ -309,6 +316,20 @@ fn sample_scenario_runs() {
 /// overlap.
 fn overlap(a: &Pass, b: &Pass) -> bool {
     a.norad == b.norad && a.sensor == b.sensor && a.start <= b.end && b.start <= a.end
+}
+
+#[test]
+fn a_partial_last_window_counts() {
+    let Some(env) = environment() else {
+        return;
+    };
+    // 2.5 h in 1 h windows: two whole windows and a half one.
+    let (_, events) = run_scenario(&env, &baseline(2.5, TruthModel::Sgp4));
+    let windows = events
+        .iter()
+        .filter(|e| matches!(e, Event::WindowStart { .. }))
+        .count();
+    assert_eq!(windows, 3);
 }
 
 #[test]

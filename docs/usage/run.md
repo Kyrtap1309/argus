@@ -173,7 +173,8 @@ ok: baseline, 12 sensors, 2026-11-30T00:00:00Z to 2026-12-01T00:00:00Z
 ```
 
 A problem is reported in the file where it is, with the offending value
-underlined:
+underlined. A misspelt key, value, `exclude` id or orbit class gets the
+closest valid one as help (``help: did you mean `duration`?``):
 
 ```text
   x invalid duration `1.5d`: expected a whole number followed by s, m, h or d, with no space
@@ -201,7 +202,18 @@ seen: 98.0 % of objects
 ```
 
 Informational lines (the scenario summary and the wall time) go to
-standard error; `--quiet` drops them.
+standard error; `--quiet` drops them. On a terminal, a progress line
+(`simulating: window 12 of 168, 0:04 elapsed, about 0:52 left`) is redrawn
+in place on standard error and cleared at the end; it is not shown with
+`--quiet` or when standard error is not a terminal.
+
+Before simulating, `argus run` checks that the Earth-orientation data and
+the ephemeris cover the whole period, and stops otherwise:
+
+```text
+  x the scenario period 2028-06-01T00:00:00Z to 2028-06-01T01:00:00Z is not covered by the Earth-orientation data (2000-01-01T00:00:00Z to 2027-02-23T23:59:59Z)
+  help: fetch newer Earth-orientation data with `argus data fetch earth-orientation`, or move the scenario's `start` earlier
+```
 
 - `--out DIR` names the run directory. Without it, the run goes to
   `runs/<name>-<UTC time the command started, YYYYMMDDTHHMMSSZ>`, relative to the
@@ -210,7 +222,8 @@ standard error; `--quiet` drops them.
 - An existing output directory is refused. `--force` replaces it, but only
   if it is empty, is an Argus run directory (it holds `run.json`) or holds
   only what a failed run left, and never if it is the current directory
-  or contains it. The whole directory
+  or contains it. A file, or a directory `--force` would not replace, is
+  refused with or without `--force`. The whole directory
   is removed first, including any `compare-*` comparisons that
   `argus report` wrote into it.
 - `--threads N` sets the number of worker threads (default: one per CPU).

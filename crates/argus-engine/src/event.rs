@@ -10,7 +10,8 @@ use argus_core::pass::{Pass, SensorIndex};
 /// Something that happens at one instant of a run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// A window of the lockstep propagation begins.
+    /// A window of the lockstep propagation begins. Like every event, it
+    /// reaches the sink only once its window has been simulated.
     WindowStart {
         /// The window start.
         t: Epoch,

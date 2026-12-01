@@ -83,5 +83,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   boundaries, missed passes, interpolation and the optical constraints.
 - CI checks the bundled scenarios and compares the run files of 1 and 4
   threads on Linux, Windows and macOS.
+- `argus run` shows a progress line (window, elapsed time, time left) on a
+  terminal, and stops before simulating when the Earth-orientation data or
+  the ephemeris do not cover the scenario period.
+- Scenario errors suggest the closest key, value, `exclude` id or orbit
+  class for a misspelt one, and say in words why a `start` does not parse.
+- Clearer errors for `argus report` on a missing or non-run directory and
+  for `argus run --out` naming a file or a directory `--force` would not
+  replace.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

@@ -6,7 +6,7 @@ use argus_core::pass::Pass;
 use argus_core::run::RunData;
 use argus_core::scenario::TruthModel;
 
-use crate::build::{EngineError, Prepared, mark_rejected};
+use crate::build::{EngineError, Prepared, mark_rejected, window_end};
 use crate::event::{Event, EventQueue, EventSink};
 
 /// Counts of a run that its [`RunData`] does not hold. Like the results,
@@ -67,7 +67,7 @@ pub fn run_with_stats(
     let mut stats = RunStats::default();
     let mut t0 = start;
     while t0 < end {
-        let t1 = (t0 + config.window.0).min(end);
+        let t1 = window_end(t0, config.window, end);
         queue.push(Event::WindowStart { t: t0 });
         let advanced = match truth {
             TruthModel::Numerical => population.advance(env, &propagator, t1, &sensors, &config),
@@ -78,10 +78,10 @@ pub fn run_with_stats(
             started,
             closed,
             rejected,
-        } = advanced.map_err(|source| EngineError::Window {
+        } = advanced.map_err(|reason| EngineError::Window {
             start: t0,
             end: t1,
-            source,
+            reason,
         })?;
         stats.samples += window.samples;
         for (norad, sensor, t) in started {

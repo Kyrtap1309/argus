@@ -9,7 +9,7 @@ use argus_core::scenario::{
     EngineSettings, PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel,
 };
 use argus_core::sensor::SensorId;
-use argus_core::units::Deg;
+use argus_core::units::{Deg, Seconds};
 use argus_sensors::{AnySensor, Optical, Radar, SensorError};
 
 /// An error preparing or running a scenario, naming the scenario item at
@@ -17,18 +17,18 @@ use argus_sensors::{AnySensor, Optical, Radar, SensorError};
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// The `[engine]` settings do not make a valid configuration.
-    #[error("scenario [engine] settings: {source}")]
+    #[error("scenario [engine] settings: {reason}")]
     Settings {
-        /// What is wrong.
-        source: AstroError,
+        /// What is wrong, included in the message.
+        reason: AstroError,
     },
     /// A scenario sensor cannot be built.
-    #[error("scenario sensor '{id}': {source}")]
+    #[error("scenario sensor '{id}': {reason}")]
     Sensor {
         /// The sensor.
         id: SensorId,
-        /// What is wrong.
-        source: SensorError,
+        /// What is wrong, included in the message.
+        reason: SensorError,
     },
     /// More sensors than a [`argus_core::pass::SensorIndex`] can number.
     #[error("the scenario has {count} sensors, more than 65 536")]
@@ -49,14 +49,14 @@ pub enum EngineError {
         catalog: usize,
     },
     /// A window of the run failed.
-    #[error("window {start} to {end}: {source}")]
+    #[error("window {start} to {end}: {reason}")]
     Window {
         /// The window start.
         start: Epoch,
         /// The window end.
         end: Epoch,
-        /// What failed.
-        source: AstroError,
+        /// What failed, included in the message.
+        reason: AstroError,
     },
 }
 
@@ -81,6 +81,27 @@ pub struct Prepared {
     pub objects: Vec<ObjectRecord>,
     /// The sensors as recorded in the run.
     pub sensor_records: Vec<SensorRecord>,
+}
+
+impl Prepared {
+    /// How many windows [`run`](crate::run) goes through, which is also
+    /// how many [`Event::WindowStart`](crate::Event::WindowStart) it sends.
+    #[must_use]
+    pub fn window_count(&self) -> u64 {
+        let mut count = 0;
+        let mut t0 = self.start;
+        while t0 < self.end {
+            t0 = window_end(t0, self.config.window, self.end);
+            count += 1;
+        }
+        count
+    }
+}
+
+/// The end of the window that starts at `t0`: one `window` later, or the
+/// run end if that comes first.
+pub(crate) fn window_end(t0: Epoch, window: Seconds, end: Epoch) -> Epoch {
+    (t0 + window.0).min(end)
 }
 
 /// The engine configuration of `settings`: the window, steps and peak
@@ -164,7 +185,7 @@ pub fn build(
     let config = engine_config(&scenario.engine);
     config
         .validate()
-        .map_err(|source| EngineError::Settings { source })?;
+        .map_err(|reason| EngineError::Settings { reason })?;
     let seconds = scenario.duration.0;
     if !(seconds.is_finite() && seconds > 0.0) {
         return Err(EngineError::Duration { seconds });
@@ -177,9 +198,9 @@ pub fn build(
         .sensors
         .iter()
         .map(|spec| {
-            sensor(env, spec).map_err(|source| EngineError::Sensor {
+            sensor(env, spec).map_err(|reason| EngineError::Sensor {
                 id: spec.id.clone(),
-                source,
+                reason,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;

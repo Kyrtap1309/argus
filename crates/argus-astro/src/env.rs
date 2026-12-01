@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use anise::constants::celestial_objects::{EARTH, EARTH_MOON_BARYCENTER, MOON, SUN};
 use anise::constants::frames::{EARTH_ITRF93, GCRF, MOON_J2000, SUN_J2000};
 use anise::constants::orientations::ITRF93;
 use anise::prelude::{Almanac, Frame, Orbit};
@@ -15,6 +16,9 @@ use nalgebra::Vector3;
 use crate::error::Coverage;
 use crate::{AniseFrame, AstroError, Look, Site};
 
+/// The ephemeris bodies a run needs, by NAIF id.
+const EPHEMERIS_BODIES: [i32; 4] = [SUN, EARTH_MOON_BARYCENTER, EARTH, MOON];
+
 /// The planetary ephemeris, planetary constants and Earth orientation, loaded.
 pub struct Environment {
     almanac: Almanac,
@@ -22,6 +26,8 @@ pub struct Environment {
     itrf93: Frame,
     /// The span of the ITRF93 orientation in the Earth-orientation kernel.
     coverage: Coverage,
+    /// The span the ephemeris covers every body in [`EPHEMERIS_BODIES`].
+    ephemeris: Coverage,
 }
 
 impl std::fmt::Debug for Environment {
@@ -29,6 +35,7 @@ impl std::fmt::Debug for Environment {
         f.debug_struct("Environment")
             .field("itrf93", &self.itrf93)
             .field("coverage", &self.coverage)
+            .field("ephemeris", &self.ephemeris)
             .finish_non_exhaustive()
     }
 }
@@ -64,11 +71,48 @@ impl Environment {
             path: earth_orientation.to_path_buf(),
             message: e.to_string(),
         })?;
+        // The bodies' spans overlap; a run needs the part they share.
+        let ephemeris_err = |message: String| AstroError::Data {
+            path: de440s.to_path_buf(),
+            message,
+        };
+        let mut eph_start = Epoch::from_tai_seconds(0.0);
+        let mut eph_end = eph_start;
+        for (i, body) in EPHEMERIS_BODIES.into_iter().enumerate() {
+            let (start, end) = almanac
+                .spk_domain(body)
+                .map_err(|e| ephemeris_err(e.to_string()))?;
+            if i == 0 || start > eph_start {
+                eph_start = start;
+            }
+            if i == 0 || end < eph_end {
+                eph_end = end;
+            }
+        }
         Ok(Self {
             almanac,
             itrf93,
             coverage: Coverage { start, end },
+            ephemeris: Coverage {
+                start: eph_start,
+                end: eph_end,
+            },
         })
+    }
+
+    /// The first and last epoch the Earth-orientation kernel covers. Frame
+    /// transformations outside it fail with
+    /// [`AstroError::OutsideCoverage`].
+    #[must_use]
+    pub fn earth_orientation_span(&self) -> (Epoch, Epoch) {
+        (self.coverage.start, self.coverage.end)
+    }
+
+    /// The first and last epoch at which the ephemeris has the Sun, the
+    /// Earth and the Moon.
+    #[must_use]
+    pub fn ephemeris_span(&self) -> (Epoch, Epoch) {
+        (self.ephemeris.start, self.ephemeris.end)
     }
 
     /// Transforms a state from frame `A` to frame `B` at its own epoch.

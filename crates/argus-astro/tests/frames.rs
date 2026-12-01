@@ -116,6 +116,31 @@ fn epoch_outside_orientation_coverage_is_an_error() {
 }
 
 #[test]
+fn coverage_spans_match_the_data() {
+    let Some(env) = common::environment() else {
+        return;
+    };
+    // The high-precision kernel starts in 2000; de440s spans 1849 to 2150.
+    let (start, end) = env.earth_orientation_span();
+    assert_eq!(start.to_gregorian_utc().0, 2000);
+    assert!(end > Epoch::from_gregorian_utc_at_midnight(2026, 1, 1));
+    let (start, end) = env.ephemeris_span();
+    assert!(
+        start < Epoch::from_gregorian_utc_at_midnight(1900, 1, 1),
+        "{start}"
+    );
+    assert!(
+        end > Epoch::from_gregorian_utc_at_midnight(2100, 1, 1),
+        "{end}"
+    );
+    // An epoch outside the orientation span fails; one inside does not.
+    let (start, end) = env.earth_orientation_span();
+    assert!(env.gcrf_to_itrf(end + 86_400.0).is_err());
+    assert!(env.gcrf_to_itrf(end + -86_400.0).is_ok());
+    assert!(env.gcrf_to_itrf(start + 86_400.0).is_ok());
+}
+
+#[test]
 fn itrf_round_trip() {
     let Some(env) = common::environment() else {
         return;

@@ -1,5 +1,6 @@
 //! `argus run`: simulate a scenario and write its run directory.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -11,10 +12,12 @@ use argus_io::catalog::Catalog;
 use argus_io::data::{Manifest, locate};
 use argus_io::run::{RUN_JSON, RunInfo, Timings, is_run_file, write_run};
 use argus_io::scenario::Scenario;
+use argus_io::time::utc;
 use clap::Args;
 
 use super::{Global, Out};
-use crate::error::CliError;
+use crate::error::{CliError, CoverageData};
+use crate::progress::Progress;
 
 /// The directory that holds the default output directories.
 const RUNS_DIR: &str = "runs";
@@ -46,9 +49,10 @@ pub(crate) struct RunArgs {
 ///
 /// # Errors
 ///
-/// [`CliError::Scenario`] for an invalid scenario, [`CliError::OutExists`]
-/// or [`CliError::NotRunDir`] if `--out` may not be (re)placed, data and
-/// catalog errors naming the missing file and its fix,
+/// [`CliError::Scenario`] for an invalid scenario, [`CliError::OutExists`],
+/// [`CliError::NotRunDir`] or [`CliError::OutIsFile`] if `--out` may not be
+/// (re)placed, data and catalog errors naming the missing file and its fix,
+/// [`CliError::NotCovered`] if the data do not cover the scenario period,
 /// [`CliError::Engine`] if the simulation fails and
 /// [`CliError::RunFile`] if the run directory cannot be written.
 pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliError> {
@@ -72,9 +76,12 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
         );
     }
     let env = Environment::load(&files.de440s, &files.pck, &files.earth_orientation)?;
+    check_coverage(&scenario, &env)?;
 
+    // The line would garble a log, so it is drawn only on a terminal.
+    let progress = !global.quiet && std::io::stderr().is_terminal();
     let started = Instant::now();
-    let (data, threads) = simulate(&scenario, &catalog, &env, args.threads)?;
+    let (data, threads) = simulate(&scenario, &catalog, &env, args.threads, progress)?;
     let wall_s = started.elapsed().as_secs_f64();
 
     let info = RunInfo {
@@ -110,17 +117,47 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
     Ok(ExitCode::SUCCESS)
 }
 
+/// Fails if the Earth-orientation data or the ephemeris do not cover the
+/// whole scenario period, before anything is simulated.
+fn check_coverage(scenario: &Scenario, env: &Environment) -> Result<(), CliError> {
+    let start = scenario.start;
+    let end = scenario.start + scenario.duration.0;
+    // The ephemeris first: newer Earth-orientation data cannot fix a
+    // period past the end of the ephemeris.
+    for (data, (from, to)) in [
+        (CoverageData::Ephemeris, env.ephemeris_span()),
+        (CoverageData::EarthOrientation, env.earth_orientation_span()),
+    ] {
+        if start < from || end > to {
+            return Err(CliError::NotCovered {
+                data,
+                period: super::scenario::period(scenario),
+                covered: format!("{} to {}", utc(from), utc(to)),
+                late: end > to,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Builds and runs the scenario on a pool of `threads` workers, or on the
-/// global pool; returns the results and the pool size used.
+/// global pool, with a progress line if `progress`; returns the results and
+/// the pool size used.
 fn simulate(
     scenario: &Scenario,
     catalog: &Catalog,
     env: &Environment,
     threads: Option<u16>,
+    progress: bool,
 ) -> Result<(RunData, usize), CliError> {
     let go = || -> Result<(RunData, usize), CliError> {
         let prepared = argus_engine::build(scenario, &catalog.elements, env)?;
-        let data = argus_engine::run(prepared, env, &mut |_: &argus_engine::Event| {})?;
+        let mut line = progress.then(|| Progress::start(prepared.window_count()));
+        let data = argus_engine::run(prepared, env, &mut |event: &argus_engine::Event| {
+            if let (Some(line), argus_engine::Event::WindowStart { .. }) = (&mut line, event) {
+                line.window_done();
+            }
+        })?;
         Ok((data, rayon::current_num_threads()))
     };
     match threads {
@@ -139,18 +176,22 @@ fn simulate(
     }
 }
 
-/// Refuses an existing `dir` without `force`, and with `force` one that is
-/// neither empty nor a run directory, or that is the current directory or
-/// an ancestor of it. Touches nothing.
+/// Refuses an existing `dir` that `--force` could not replace (a file, or
+/// a directory that is neither empty nor a run directory), any other
+/// existing `dir` without `force`, and the current directory or an ancestor
+/// of it. Touches nothing.
 fn check_out(dir: &Path, force: bool) -> Result<(), CliError> {
-    if !dir.exists() && !dir.is_symlink() {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return Ok(());
-    }
-    if !force {
-        return Err(CliError::OutExists(dir.to_path_buf()));
+    };
+    if meta.is_file() {
+        return Err(CliError::OutIsFile(dir.to_path_buf()));
     }
     if !replaceable(dir) {
         return Err(CliError::NotRunDir(dir.to_path_buf()));
+    }
+    if !force {
+        return Err(CliError::OutExists(dir.to_path_buf()));
     }
     // Removing the current directory (`--out .`) would delete its contents
     // and then fail on the directory itself, losing the old run.
@@ -290,5 +331,15 @@ mod tests {
             check_out(dir.path(), false),
             Err(CliError::OutExists(_))
         ));
+        for force in [false, true] {
+            assert!(matches!(
+                check_out(&dir.path().join("marker"), force),
+                Err(CliError::OutIsFile(_))
+            ));
+            assert!(matches!(
+                check_out(failed.path(), force),
+                Err(CliError::NotRunDir(_))
+            ));
+        }
     }
 }

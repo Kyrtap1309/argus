@@ -13,6 +13,7 @@ pub(crate) mod duration;
 mod error;
 mod resolve;
 mod schema;
+mod suggest;
 
 use std::io;
 use std::path::Path;

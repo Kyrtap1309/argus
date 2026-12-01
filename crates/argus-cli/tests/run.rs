@@ -181,6 +181,7 @@ fn run_refuses_to_overwrite() {
     let scenario = tiny_scenario(dir.path(), "snapshot = \"sample\"");
     let out = dir.path().join("existing");
     fs::create_dir(&out).expect("writable temp dir");
+    fs::write(out.join("run.json"), "{}").expect("writable temp dir");
     fs::write(out.join("marker"), "keep").expect("writable temp dir");
     argus()
         .arg("--data-dir")
@@ -196,7 +197,7 @@ fn run_refuses_to_overwrite() {
             out.display()
         )));
     assert_eq!(fs::read(out.join("marker")).expect("marker kept"), b"keep");
-    assert_eq!(fs::read_dir(&out).expect("readable").count(), 1);
+    assert_eq!(fs::read_dir(&out).expect("readable").count(), 2);
 
     // An empty directory is refused too.
     let empty = dir.path().join("empty");
@@ -214,7 +215,6 @@ fn run_refuses_to_overwrite() {
     let Some(data) = data_dir() else {
         return;
     };
-    fs::write(out.join("run.json"), "{}").expect("writable temp dir");
     let stdout = run_ok(&data, &scenario, &out, &["--force"]);
     assert!(stdout.contains("objects"), "{stdout}");
     assert!(
@@ -231,19 +231,137 @@ fn force_refuses_non_run_directory() {
     let out = dir.path().join("precious");
     fs::create_dir(&out).expect("writable temp dir");
     fs::write(out.join("marker"), "keep").expect("writable temp dir");
+    // With or without --force: suggesting --force would only lead here.
+    for force in [&[][..], &["--force"]] {
+        argus()
+            .arg("run")
+            .arg(&scenario)
+            .arg("--out")
+            .arg(&out)
+            .args(force)
+            .assert()
+            .code(1)
+            .stderr(contains(format!(
+                "{} is not an Argus run directory; refusing to replace it",
+                out.display()
+            )))
+            .stderr(contains("help: choose another `--out`"))
+            .stderr(contains("pass --force").not());
+    }
+    assert_eq!(fs::read(out.join("marker")).expect("marker kept"), b"keep");
+}
+
+#[test]
+fn run_refuses_a_file_as_out() {
+    let dir = temp();
+    let scenario = tiny_scenario(dir.path(), "snapshot = \"sample\"");
+    let out = dir.path().join("out.txt");
+    fs::write(&out, "keep").expect("writable temp dir");
+    for force in [&[][..], &["--force"]] {
+        argus()
+            .arg("run")
+            .arg(&scenario)
+            .arg("--out")
+            .arg(&out)
+            .args(force)
+            .assert()
+            .code(1)
+            .stderr(contains(format!(
+                "{} is a file, not a run directory; refusing to replace it",
+                out.display()
+            )))
+            .stderr(contains("help: choose another `--out`"))
+            .stderr(contains("pass --force").not());
+    }
+    assert_eq!(fs::read(&out).expect("file kept"), b"keep");
+}
+
+#[test]
+fn report_names_a_missing_or_non_run_directory() {
+    let dir = temp();
+    let missing = dir.path().join("nope");
+    let plain = dir.path().join("plain");
+    fs::create_dir(&plain).expect("writable temp dir");
     argus()
-        .arg("run")
-        .arg(&scenario)
-        .arg("--out")
-        .arg(&out)
-        .arg("--force")
+        .arg("report")
+        .arg(&missing)
         .assert()
         .code(1)
-        .stderr(contains(format!(
-            "{} is not an Argus run directory; refusing to replace it",
-            out.display()
-        )));
-    assert_eq!(fs::read(out.join("marker")).expect("marker kept"), b"keep");
+        .stderr(contains(format!("`{}` does not exist", missing.display())))
+        .stderr(contains("run.json").not());
+    for args in [vec![&plain], vec![&plain, &missing]] {
+        // The first problem is named: here the plain directory A.
+        let mut cmd = argus();
+        cmd.arg("report").arg(args[0]);
+        if let Some(other) = args.get(1) {
+            cmd.arg("--compare").arg(other);
+        }
+        cmd.assert()
+            .code(1)
+            .stderr(contains(format!(
+                "`{}` is not an Argus run directory (no run.json)",
+                plain.display()
+            )))
+            .stderr(contains("help: create one with `argus run`"));
+    }
+    let Some(baseline) = baseline_run() else {
+        return;
+    };
+    argus()
+        .arg("report")
+        .arg(baseline)
+        .arg("--compare")
+        .arg(&missing)
+        .assert()
+        .code(1)
+        .stderr(contains(format!("`{}` does not exist", missing.display())));
+}
+
+#[test]
+fn run_outside_the_data_coverage_fails_before_simulating() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let dir = temp();
+    let scenario = tiny_scenario(dir.path(), "snapshot = \"sample\"");
+    let text = fs::read_to_string(&scenario).expect("scenario");
+    // Earth-orientation snapshots cover 2000 to a few months ahead; the
+    // ephemeris 1849 to 2150.
+    for (start, data_name, help) in [
+        (
+            "2100-01-01T00:00:00 UTC",
+            "Earth-orientation data",
+            "fetch newer Earth-orientation data with `argus data fetch earth-orientation`",
+        ),
+        (
+            "1990-01-01T00:00:00 UTC",
+            "Earth-orientation data",
+            "move the scenario's `start`",
+        ),
+        // Newer Earth-orientation data would not help here.
+        (
+            "2160-01-01T00:00:00 UTC",
+            "planetary ephemeris",
+            "move the scenario's `start`",
+        ),
+    ] {
+        fs::write(&scenario, text.replace("2026-11-30T00:00:00 UTC", start))
+            .expect("writable temp dir");
+        let out = dir.path().join("out");
+        argus()
+            .arg("--data-dir")
+            .arg(&data)
+            .arg("run")
+            .arg(&scenario)
+            .arg("--out")
+            .arg(&out)
+            .assert()
+            .code(1)
+            .stderr(contains(format!("is not covered by the {data_name} (")))
+            .stderr(contains(format!("help: {help}")))
+            .stderr(contains("window").not());
+        assert!(!out.exists(), "nothing was written");
+    }
 }
 
 #[test]
@@ -277,7 +395,7 @@ fn force_replaces_what_a_failed_run_left() {
         .arg("--force")
         .assert()
         .code(1)
-        .stderr(contains("if it is left over from a failed run, delete it"));
+        .stderr(contains("left over from a failed run, delete it"));
     assert!(other.join("notes.txt").is_file());
 }
 
@@ -562,7 +680,7 @@ fn compare_prints_a_warning_for_mismatched_runs() {
         .arg(dir.path().join("comparison"))
         .assert()
         .success()
-        .stderr(contains("warning: The Argus versions differ"));
+        .stderr(contains("warning: the Argus versions differ"));
 }
 
 #[test]

@@ -14,4 +14,4 @@ pub mod sensor;
 pub mod state;
 pub mod units;
 
-pub use hifitime::{Duration, Epoch};
+pub use hifitime::{Duration, Epoch, HifitimeError, ParsingError};

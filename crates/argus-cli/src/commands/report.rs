@@ -37,10 +37,15 @@ pub(crate) struct ReportArgs {
 ///
 /// # Errors
 ///
-/// [`CliError::RunFile`] if a run directory cannot be read or the output
-/// cannot be written, [`CliError::CompareIntoRun`] if the comparison would
-/// go into a run directory.
+/// [`CliError::NoSuchRun`] or [`CliError::NotARun`] if a run directory is
+/// missing or is not one, [`CliError::RunFile`] if it cannot be read or the
+/// output cannot be written, [`CliError::CompareIntoRun`] if the comparison
+/// would go into a run directory.
 pub(crate) fn run(args: &ReportArgs) -> Result<ExitCode, CliError> {
+    check_run_dir(&args.run_dir)?;
+    if let Some(other) = &args.compare {
+        check_run_dir(other)?;
+    }
     let (info_a, data_a) = argus_io::run::read_run(&args.run_dir)?;
     let metrics_a = argus_metrics::compute(&data_a);
     let mut out = Out::new();
@@ -66,7 +71,7 @@ pub(crate) fn run(args: &ReportArgs) -> Result<ExitCode, CliError> {
     let report =
         argus_io::report::render_compare((&info_a, &metrics_a), (&info_b, &metrics_b), &comparison);
     for warning in &report.warnings {
-        eprintln!("warning: {warning}");
+        eprintln!("warning: {}", lower_first(warning));
     }
     argus_io::report::write_compare_report(&out_dir, &comparison, &report)?;
     out.line(format_args!("comparison written to {}", out_dir.display()))?;
@@ -77,6 +82,27 @@ pub(crate) fn run(args: &ReportArgs) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Refuses a `dir` that does not exist or has no `run.json`, so that
+/// these common mistakes are named as such rather than as a read error.
+fn check_run_dir(dir: &Path) -> Result<(), CliError> {
+    if !dir.exists() {
+        return Err(CliError::NoSuchRun(dir.to_path_buf()));
+    }
+    if !dir.join(RUN_JSON).exists() {
+        return Err(CliError::NotARun(dir.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// `sentence` with its first letter in lower case, to follow `warning:`.
+/// The reports keep the sentence as it is.
+fn lower_first(sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
 /// The last component of `dir`, resolving `.` and `..`; `other` if there is
 /// none.
 fn base_name(dir: &Path) -> String {
@@ -84,4 +110,18 @@ fn base_name(dir: &Path) -> String {
     named(dir)
         .or_else(|| std::fs::canonicalize(dir).ok().as_deref().and_then(named))
         .unwrap_or_else(|| "other".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warnings_follow_the_prefix_in_lower_case() {
+        assert_eq!(
+            lower_first("The durations differ: A runs 1 d."),
+            "the durations differ: A runs 1 d."
+        );
+        assert_eq!(lower_first(""), "");
+    }
 }
