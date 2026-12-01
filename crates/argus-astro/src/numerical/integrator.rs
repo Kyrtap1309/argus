@@ -160,8 +160,8 @@ fn check_output_times(t0: f64, t_out: &[f64]) -> Result<(), AstroError> {
 
 /// Collects the states at the requested times from DOP853's dense output.
 ///
-/// The crate's own `t_eval` output panics if interpolation fails and drops
-/// the last time when the final step stops a rounding error short of it.
+/// The crate's own `t_eval` output panics if interpolation fails; this one
+/// returns the error.
 struct DenseOutput<'a> {
     t_out: &'a [f64],
     next: usize,

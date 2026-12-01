@@ -766,8 +766,8 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "differential-equations"
-version = "0.7.0"
-source = "git+https://github.com/Kyrtap1309/differential-equations?rev=f912013e22b6c783373ba938f7192068daf87b34#f912013e22b6c783373ba938f7192068daf87b34"
+version = "0.7.1"
+source = "git+https://github.com/Ryan-D-Gast/differential-equations?rev=6a0f1a0f22898131a9a143a9ec467908116599a6#6a0f1a0f22898131a9a143a9ec467908116599a6"
 dependencies = [
  "differential-equations-derive",
  "nalgebra",
@@ -776,8 +776,8 @@ dependencies = [
 
 [[package]]
 name = "differential-equations-derive"
-version = "0.2.1"
-source = "git+https://github.com/Kyrtap1309/differential-equations?rev=f912013e22b6c783373ba938f7192068daf87b34#f912013e22b6c783373ba938f7192068daf87b34"
+version = "0.2.2"
+source = "git+https://github.com/Ryan-D-Gast/differential-equations?rev=6a0f1a0f22898131a9a143a9ec467908116599a6#6a0f1a0f22898131a9a143a9ec467908116599a6"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -61,3 +61,9 @@ removed once the crate is fixed.
   error and can drop the final time. Dense-output error on the oscillator:
   6.2e-9 (step points 5.0e-9). Once the fix is released, drop the patch and
   require that version.
+- 2026-12-01: the fix is merged upstream as
+  [6a0f1a0](https://github.com/Ryan-D-Gast/differential-equations/commit/6a0f1a0f22898131a9a143a9ec467908116599a6);
+  the patch now takes upstream main at that commit instead of the fork and
+  the workspace requires 0.7.1. That commit also stops `t_eval` dropping
+  the final time; the solout stays for the interpolation panic. Once 0.7.1
+  is on crates.io, drop the patch.
