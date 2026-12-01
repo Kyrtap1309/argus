@@ -9,6 +9,7 @@
 //! uniform offsets). Without `--threads` the gate runs itself twice as a
 //! child process, with 8 and with 20 rayon threads.
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -81,65 +82,38 @@ pub const SITES: [(f64, f64); 20] = [
 const FETCH_SPACETRACK: &str = "argus data fetch catalog --source spacetrack";
 
 /// What to run, from the command line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
 pub struct Options {
     /// The small CI configuration instead of the full gate.
+    #[arg(long)]
     pub quick: bool,
     /// The catalog to use instead of the default one.
+    #[arg(long, value_name = "PATH")]
     pub catalog: Option<PathBuf>,
     /// Run once, in this process, with this many threads.
+    #[arg(long, value_name = "N", value_parser = crate::cli::positive::<usize>)]
     pub threads: Option<usize>,
     /// Where to write the result (default `target/bench-gate/result.json`).
+    #[arg(long, value_name = "PATH")]
     pub out: Option<PathBuf>,
 }
 
 impl Options {
-    /// Parses the arguments after `bench-gate`.
-    ///
-    /// # Errors
-    ///
-    /// A message naming the unknown or incomplete argument.
-    pub fn parse(args: &[&str]) -> Result<Self, String> {
-        let mut options = Self::default();
-        let mut rest = args.iter();
-        while let Some(&arg) = rest.next() {
-            let mut value = || {
-                rest.next()
-                    .copied()
-                    .ok_or_else(|| format!("{arg} needs a value"))
-            };
-            match arg {
-                "--quick" => options.quick = true,
-                "--catalog" => options.catalog = Some(PathBuf::from(value()?)),
-                "--out" => options.out = Some(PathBuf::from(value()?)),
-                "--threads" => {
-                    let n = value()?;
-                    match n.parse::<usize>() {
-                        Ok(n) if n > 0 => options.threads = Some(n),
-                        _ => return Err(format!("--threads needs a positive integer, not '{n}'")),
-                    }
-                }
-                other => return Err(format!("unknown argument '{other}' to bench-gate")),
-            }
-        }
-        Ok(options)
-    }
-
-    /// The flags that give these options back (the inverse of [`Options::parse`]).
+    /// The flags that give these options back, for a child process.
     #[must_use]
-    pub fn to_args(&self) -> Vec<String> {
+    pub fn to_args(&self) -> Vec<OsString> {
         let mut args = Vec::new();
         if self.quick {
-            args.push("--quick".to_owned());
+            args.push("--quick".into());
         }
         if let Some(catalog) = &self.catalog {
-            args.extend(["--catalog".to_owned(), catalog.display().to_string()]);
+            args.extend(["--catalog".into(), catalog.into()]);
         }
         if let Some(threads) = self.threads {
-            args.extend(["--threads".to_owned(), threads.to_string()]);
+            args.extend(["--threads".into(), threads.to_string().into()]);
         }
         if let Some(out) = &self.out {
-            args.extend(["--out".to_owned(), out.display().to_string()]);
+            args.extend(["--out".into(), out.into()]);
         }
         args
     }
@@ -302,7 +276,7 @@ pub fn refuse_debug(options: &Options, debug: bool) -> Option<String> {
     let mut command = "cargo run --release -p xtask -- bench-gate".to_owned();
     for arg in options.to_args() {
         command.push(' ');
-        command.push_str(&arg);
+        command.push_str(&arg.to_string_lossy());
     }
     Some(format!(
         "the full gate needs an optimised build; run `{command}`"
@@ -691,6 +665,18 @@ mod tests {
         assert_eq!(refuse_debug(&quick, true), None);
     }
 
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[command(flatten)]
+        options: Options,
+    }
+
+    fn parse<T: Into<OsString>>(args: impl IntoIterator<Item = T>) -> Result<Options, clap::Error> {
+        let args =
+            std::iter::once(OsString::from("bench-gate")).chain(args.into_iter().map(Into::into));
+        <Wrap as clap::Parser>::try_parse_from(args).map(|w| w.options)
+    }
+
     #[test]
     fn options_round_trip_through_args() {
         let o = Options {
@@ -699,26 +685,40 @@ mod tests {
             threads: Some(3),
             out: Some(PathBuf::from("r.json")),
         };
-        let args = o.to_args();
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        assert_eq!(Options::parse(&args), Ok(o));
+        assert_eq!(parse(o.to_args()).ok(), Some(o));
+        assert_eq!(
+            parse(Options::default().to_args()).ok(),
+            Some(Options::default())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_paths_round_trip() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let o = Options {
+            catalog: Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"c\xff.json"))),
+            ..Options::default()
+        };
+        assert_eq!(parse(o.to_args()).ok(), Some(o));
     }
 
     #[test]
     fn options_parse() {
-        let o = Options::parse(&["--quick", "--threads", "4", "--catalog", "c.json"]);
+        assert_eq!(parse::<&str>([]).ok(), Some(Options::default()));
         assert_eq!(
-            o,
-            Ok(Options {
+            parse(["--quick", "--threads", "4", "--catalog", "c.json"]).ok(),
+            Some(Options {
                 quick: true,
                 catalog: Some(PathBuf::from("c.json")),
                 threads: Some(4),
                 out: None,
             })
         );
-        assert!(Options::parse(&["--threads", "0"]).is_err());
-        assert!(Options::parse(&["--threads"]).is_err());
-        assert!(Options::parse(&["--bogus"]).is_err());
+        assert!(parse(["--threads", "0"]).is_err());
+        assert!(parse(["--threads", "x"]).is_err());
+        assert!(parse(["--threads"]).is_err());
+        assert!(parse(["--bogus"]).is_err());
     }
 
     #[test]

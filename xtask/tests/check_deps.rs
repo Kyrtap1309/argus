@@ -282,5 +282,5 @@ fn unknown_command_is_named_with_exit_code_2() {
         .arg("bogus")
         .assert()
         .code(2)
-        .stderr(contains("error: unknown command 'bogus'"));
+        .stderr(contains("error: unrecognized subcommand 'bogus'"));
 }

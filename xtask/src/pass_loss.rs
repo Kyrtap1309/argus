@@ -48,15 +48,29 @@ const RANGE_MARGIN_KM: f64 = 100.0;
 const LIST_MAX: usize = 50;
 
 /// What to run, from the command line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct Options {
     /// How many LEO objects (the first ones by NORAD id).
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = DEFAULT_OBJECTS,
+        value_parser = crate::cli::positive::<usize>,
+    )]
     pub objects: usize,
     /// How many hours, in 1 h windows.
+    #[arg(
+        long,
+        value_name = "H",
+        default_value_t = DEFAULT_HOURS,
+        value_parser = crate::cli::positive::<u32>,
+    )]
     pub hours: u32,
     /// The catalog to use instead of the default one.
+    #[arg(long, value_name = "PATH")]
     pub catalog: Option<PathBuf>,
     /// A scenario whose sensors replace the gate radars.
+    #[arg(long, value_name = "PATH")]
     pub scenario: Option<PathBuf>,
 }
 
@@ -68,45 +82,6 @@ impl Default for Options {
             catalog: None,
             scenario: None,
         }
-    }
-}
-
-impl Options {
-    /// Parses the arguments after `pass-loss`.
-    ///
-    /// # Errors
-    ///
-    /// A message naming the unknown or invalid argument.
-    pub fn parse(args: &[&str]) -> Result<Self, String> {
-        let mut options = Self::default();
-        let mut rest = args.iter();
-        while let Some(&arg) = rest.next() {
-            let mut value = || {
-                rest.next()
-                    .copied()
-                    .ok_or_else(|| format!("{arg} needs a value"))
-            };
-            match arg {
-                "--catalog" => options.catalog = Some(PathBuf::from(value()?)),
-                "--scenario" => options.scenario = Some(PathBuf::from(value()?)),
-                "--objects" => {
-                    let n = value()?;
-                    match n.parse::<usize>() {
-                        Ok(n) if n > 0 => options.objects = n,
-                        _ => return Err(format!("--objects needs a positive integer, not '{n}'")),
-                    }
-                }
-                "--hours" => {
-                    let n = value()?;
-                    match n.parse::<u32>() {
-                        Ok(n) if n > 0 => options.hours = n,
-                        _ => return Err(format!("--hours needs a positive integer, not '{n}'")),
-                    }
-                }
-                other => return Err(format!("unknown argument '{other}' to pass-loss")),
-            }
-        }
-        Ok(options)
     }
 }
 
@@ -611,12 +586,23 @@ mod tests {
         assert_eq!(unmatched(&reference, &far, Seconds(1.0)), vec![0]);
     }
 
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[command(flatten)]
+        options: Options,
+    }
+
+    fn parse(args: &[&str]) -> Result<Options, clap::Error> {
+        let args = std::iter::once("pass-loss").chain(args.iter().copied());
+        <Wrap as clap::Parser>::try_parse_from(args).map(|w| w.options)
+    }
+
     #[test]
     fn options_parse() {
-        assert_eq!(Options::parse(&[]), Ok(Options::default()));
+        assert_eq!(parse(&[]).ok(), Some(Options::default()));
         assert_eq!(
-            Options::parse(&["--objects", "50", "--hours", "2", "--catalog", "c.json"]),
-            Ok(Options {
+            parse(&["--objects", "50", "--hours", "2", "--catalog", "c.json"]).ok(),
+            Some(Options {
                 objects: 50,
                 hours: 2,
                 catalog: Some(PathBuf::from("c.json")),
@@ -624,15 +610,16 @@ mod tests {
             })
         );
         assert_eq!(
-            Options::parse(&["--scenario", "s.toml"]),
-            Ok(Options {
+            parse(&["--scenario", "s.toml"]).ok(),
+            Some(Options {
                 scenario: Some(PathBuf::from("s.toml")),
                 ..Options::default()
             })
         );
-        assert!(Options::parse(&["--objects", "0"]).is_err());
-        assert!(Options::parse(&["--hours"]).is_err());
-        assert!(Options::parse(&["--bogus"]).is_err());
+        assert!(parse(&["--objects", "0"]).is_err());
+        assert!(parse(&["--hours", "0"]).is_err());
+        assert!(parse(&["--hours"]).is_err());
+        assert!(parse(&["--bogus"]).is_err());
     }
 
     #[test]

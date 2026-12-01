@@ -19,6 +19,7 @@ argus-io = { path = "../crates/argus-io" }
 argus-metrics = { path = "../crates/argus-metrics" }
 argus-sensors = { path = "../crates/argus-sensors" }
 cargo_metadata.workspace = true
+clap.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 sgp4.workspace = true

@@ -2811,6 +2811,7 @@ dependencies = [
  "argus-sensors",
  "assert_cmd",
  "cargo_metadata",
+ "clap",
  "predicates",
  "rayon",
  "serde_json",

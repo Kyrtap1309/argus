@@ -8,6 +8,7 @@ use std::fmt;
 use cargo_metadata::{DependencyKind, Metadata, Package};
 
 pub mod bench_gate;
+pub mod cli;
 pub mod pass_loss;
 mod rules;
 
