@@ -20,18 +20,23 @@ clap = { version = "4.6.10", features = ["derive"] }
 criterion = { version = "0.8.2", default-features = false, features = [
   "cargo_bench_support",
 ] }
-# Exact pin: argus-astro/src/numerical/integrator.rs corrects the dense-output
-# defect of 0.7.0; a fixed release would turn that correction into an error.
-differential-equations = "=0.7.0"
+# Exact pin: 0.7.1 is the first version with the DOP853 dense-output fix
+# (ADR 0012); it comes from the git patch below until it is on crates.io.
+differential-equations = "=0.7.1"
 directories = "6.0.0"
 hifitime = "4.3.2"
-miette = { version = "7.6.0", default-features = false, features = ["fancy"] }
+# Libraries build diagnostics on the bare trait; only the CLI (and tests that
+# render them) enable the graphical handler.
+miette = { version = "7.6.0", default-features = false }
 nalgebra = "0.35.0"
+# Run tables (spec §4). No Arrow: the run files are written and read with
+# the typed column API. Snappy only; the crate must build for wasm32 (M2).
+parquet = { version = "60.2.0", default-features = false, features = ["snap"] }
 predicates = "3.1.4"
 proptest = "1.12.0"
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 sgp4 = { version = "2.4.0", features = ["serde"] }
 sha2 = "0.11.3"
 tempfile = "3.27.0"
@@ -85,5 +90,6 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
-# The DOP853 dense-output fix (ADR 0012), until upstream releases it.
-differential-equations = { git = "https://github.com/Kyrtap1309/differential-equations", rev = "f912013e22b6c783373ba938f7192068daf87b34" }
+# Upstream main with the DOP853 dense-output fix (ADR 0012); drop once 0.7.1
+# is released.
+differential-equations = { git = "https://github.com/Ryan-D-Gast/differential-equations", rev = "6a0f1a0f22898131a9a143a9ec467908116599a6" }

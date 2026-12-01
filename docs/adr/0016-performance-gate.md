@@ -25,8 +25,8 @@ the background population, or the budget is revised.
   (ADR 0013). It uses the truth force model (zonal J2–J6, Harris–Priester
   drag, Sun and Moon, SRP) with DOP853.
 - **Visibility.** Visibility is sampled on the coarse steps only: LEO 20 s,
-  MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s is M1b,
-  so the gate does not include it.
+  MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s came
+  with M1b and is timed since the 2026-12-01 amendment.
 - **Threads.** It runs itself again as a child process with 8 and with 20
   rayon threads. The wall time covers SGP4 initialisation and every window,
   not data loading.
@@ -63,34 +63,32 @@ thread count (ADR 0007).
 ## Decision
 
 Numerical truth propagation stays the truth model for the whole population.
-On 8 threads the gate takes 42 s, about 7 % of the 600 s budget, so the SGP4
+On 8 threads the gate took 42 s, about 7 % of the 600 s budget, so the SGP4
 fallback of §2.3 is not needed.
+
+The 42 s figure timed propagation and coarse sampling only (41.6 s, then
+39.8 s after the integrator patch). The full M1b run takes 120.8 s on 8
+threads (2026-12-01 amendment), about 20 % of the budget; the decision
+stands.
 
 ## Consequences
 
 - The background population uses the same force model as the tracked
   objects. Model mismatch remains only between the truth and filter models,
   as §2.3 intends.
-- The margin (about 14× on 8 threads) has to cover the rest of the run:
-  bisection of pass boundaries (M1b), measurement generation, the filters
-  and tasking. Visibility here is coarse-step only.
-- Going from 8 to 20 threads gains only 1.5×. The E-cores and
-  hyper-threads add little. More threads will not make up for slower
-  per-object work, so we recommend re-running the full gate when the force
-  model or visibility changes. Nothing enforces this: CI runs only
-  `bench-gate --quick`.
+- The margin has to cover the rest of the run: measurement generation,
+  the filters and tasking. Since the 2026-12-01 amendment the gate times
+  the full M1b run (pass-boundary bisection, the peak search, the run
+  files, the metrics and the report), and the margin on 8 threads is
+  about 5×; the coarse-step-only gate before it had about 14×.
+- Going from 8 to 20 threads gains only 1.5× for propagation and sampling,
+  and 1.14× for the full run. The E-cores and hyper-threads add little.
+  More threads will not make up for slower per-object work, so we
+  recommend re-running the full gate when the force model or visibility
+  changes. Nothing enforces this: CI runs only `bench-gate --quick`.
 - The numbers belong to one machine and one snapshot. A re-run with a newer
   snapshot changes the counts but should stay within the same order of
   magnitude.
-
-## Open question
-
-The gate, like `Population::from_elements`, starts truth by running SGP4 to
-the run start. Spec §2.3 says initial truth states come from SGP4 at each
-element set's epoch. Following the spec adds numerical integration over each
-element set's age before the run starts: up to 30 days for the Space-Track
-query, which only asks for epochs in the last 30 days. That cost is not in
-the measured times. The M1b plan decides which to follow.
 
 ## Amendments
 
@@ -101,3 +99,29 @@ the measured times. The M1b plan decides which to follow.
 - 2026-11-30: re-run with the patched integrator (ADR 0012), which no
   longer re-evaluates the interpolant to correct it. Same counts; 41.6 s →
   39.8 s on 8 threads, 28.5 s → 27.4 s on 20.
+- 2026-11-30: the open question (SGP4 at the run start or at each element
+  set's epoch) is closed in favour of the run start, and spec §2.3 now says
+  so. Model mismatch between SGP4 and the numerical truth is intended, and
+  integrating up to 30 days of element age buys nothing for the metrics.
+- 2026-12-01: the gate now times the full run, as `argus run` does it
+  (M1b). It builds a scenario in code: the test network
+  (`assets/networks/test.toml`, the same 20 radars), the snapshot topped up
+  to 40,000 as before, 7 days from 2026-12-01T00:00 UTC, numerical truth
+  and the default `[engine]` settings (LEO step 20 s, ADR 0013). It runs
+  the engine with a no-op event sink, then writes the run files, the
+  metrics and the report to a temporary directory. The wall time covers
+  population initialisation, the engine (now with pass boundaries bisected
+  to 1 s and the peak search), the run files, the metrics and the report;
+  data loading is still excluded. `passes` are passes, not visible
+  samples. Same catalog and machine (Intel Core i5-14600K, 20 logical
+  CPUs, Linux 6.6 under WSL2, rustc 1.100.1, release build):
+
+  | threads | objects | rejected | samples | passes | wall (s) |
+  |--------:|--------:|---------:|--------:|-------:|---------:|
+  | 8 | 40000 | 35 | 1044023184 | 20711036 | 120.8 |
+  | 20 | 40000 | 35 | 1044023184 | 20711036 | 106.2 |
+
+  The sample count and the rejections equal the earlier propagation-only
+  runs. Going from 8 to 20 threads gains only
+  1.14×, which suggests that more of the run is serial now (event
+  release, file writing, metrics and report); the split was not measured.

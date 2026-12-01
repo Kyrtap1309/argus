@@ -21,3 +21,6 @@ new records start from `0000-template.md` in this directory.
 | [0014](0014-units-and-frames-in-types.md) | Units and reference frames in the type system | accepted |
 | [0015](0015-tls-root-certificates-licence.md) | Licence exception for TLS root certificates | accepted |
 | [0016](0016-performance-gate.md) | Performance gate: numerical truth for the whole population | accepted |
+| [0017](0017-discrete-event-engine.md) | Discrete-event engine with a total event order | accepted |
+| [0018](0018-run-directory-format.md) | Run directory format | accepted |
+| [0019](0019-metrics-crate.md) | Metrics in their own core-only crate | accepted |

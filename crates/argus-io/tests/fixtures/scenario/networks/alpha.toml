@@ -1,0 +1,29 @@
+schema_version = 1
+
+[[sensor]]
+id = "c-radar"
+kind = "radar"
+latitude_deg = 52.0
+longitude_deg = 0.5
+altitude_km = 0.2
+min_elevation_deg = 3.0
+max_range_km = 4000.0
+azimuth_deg = [270.0, 90.0]
+source = "https://example.org/c-radar"
+
+[[sensor]]
+id = "a-optical"
+kind = "optical"
+latitude_deg = -31.3
+longitude_deg = 149.1
+altitude_km = 1.1
+min_elevation_deg = 20.0
+elevation_deg = [20.0, 85.0]
+
+[[sensor]]
+id = "x-drop"
+kind = "radar"
+latitude_deg = 1.0
+longitude_deg = 2.0
+altitude_km = 0.0
+min_elevation_deg = 0.0

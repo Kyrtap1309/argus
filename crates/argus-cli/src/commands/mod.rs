@@ -2,6 +2,9 @@
 
 pub(crate) mod data;
 pub(crate) mod propagate;
+pub(crate) mod report;
+pub(crate) mod run;
+pub(crate) mod scenario;
 
 use std::io::{BufWriter, StdoutLock, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +29,32 @@ pub(crate) enum Command {
   argus propagate --norad 25544 --from 2026-11-29T10:00:00Z --to 2026-11-29T11:00:00Z \\
     --step 300 --site 52.23,21.01,0.1 --model truth")]
     Propagate(propagate::PropagateArgs),
+    /// Check scenario files.
+    Scenario(scenario::ScenarioArgs),
+    /// Simulate a scenario and write its run directory.
+    ///
+    /// Writes `run.json`, `objects.parquet`, `passes.parquet`,
+    /// `timings.json`, `metrics.json`, `report.md` and `report.html` into
+    /// `--out`, then prints the directory and a summary. An existing `--out`
+    /// is refused unless `--force` is given, and even then only an empty
+    /// directory or an earlier run directory is replaced.
+    #[command(after_help = "Examples:
+  argus run assets/scenarios/baseline.toml
+  argus run assets/scenarios/plus-australia.toml --out runs/plus-australia --threads 4
+  argus run assets/scenarios/baseline.toml --out runs/baseline --force")]
+    Run(run::RunArgs),
+    /// Rebuild a run's reports from its files, or compare two runs.
+    ///
+    /// Without `--compare`, rewrites the run's `metrics.json`, `report.md`
+    /// and `report.html`. With `--compare`, writes `comparison.json`,
+    /// `report.md` and `report.html` (A is `RUN_DIR`, B the other run) to
+    /// `--out`, replacing those files in place, and prints warnings about
+    /// inputs that differ.
+    #[command(after_help = "Examples:
+  argus report runs/baseline
+  argus report runs/baseline --compare runs/plus-australia
+  argus report runs/baseline --compare runs/plus-australia --out runs/comparison")]
+    Report(report::ReportArgs),
 }
 
 /// The options given before (or after) any subcommand.
@@ -65,6 +94,9 @@ pub(crate) fn run(command: &Command, global: Global<'_>) -> Result<ExitCode, Cli
     match command {
         Command::Data(args) => data::run(args, global),
         Command::Propagate(args) => propagate::run(args, global),
+        Command::Scenario(args) => scenario::run(args),
+        Command::Run(args) => run::run(args, global),
+        Command::Report(args) => report::run(args),
     }
 }
 

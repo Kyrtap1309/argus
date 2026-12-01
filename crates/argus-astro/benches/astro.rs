@@ -6,12 +6,14 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../tests/common/radar.rs"]
+mod radar;
 
 use std::hint::black_box;
 use std::path::Path;
 
 use argus_astro::numerical::{Body, Dop853, EnvTable, NumericalPropagator};
-use argus_astro::{Environment, Population, Sgp4, Site, SiteGeometry};
+use argus_astro::{EngineConfig, Environment, Population, Sgp4, Site, SiteGeometry};
 use argus_core::Epoch;
 use argus_core::frame::{Gcrf, Teme};
 use argus_core::position::Position;
@@ -19,6 +21,7 @@ use argus_core::state::State;
 use argus_core::units::{Deg, Km};
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use nalgebra::Vector3;
+use radar::TestRadar;
 
 /// The 100 objects of the bundled sample catalog.
 fn sample_elements() -> Vec<sgp4::Elements> {
@@ -55,7 +58,7 @@ fn sgp4_state(c: &mut Criterion) {
 }
 
 /// One LEO object (the ISS) over 1 h with the truth model, output on the
-/// 20 s visibility grid as `Population::advance` asks for it.
+/// 20 s LEO visibility grid.
 fn truth_one_hour_leo(c: &mut Criterion, env: &Environment) {
     let (elements, sgp4) = iss();
     let t0 = sgp4.epoch();
@@ -87,7 +90,8 @@ fn kernel_sees(c: &mut Criterion) {
 }
 
 /// 1,000 objects (the 100 sample objects ten times, copy `k` with its mean
-/// anomaly advanced by 36·k degrees) over a 1 h window with five sites.
+/// anomaly advanced by 36·k degrees) over a 1 h window with five sites,
+/// finding passes with the default engine configuration.
 fn step_window_1k_1h(c: &mut Criterion, env: &Environment) {
     let elements: Vec<sgp4::Elements> = (0..10_u8)
         .flat_map(|k| {
@@ -99,9 +103,10 @@ fn step_window_1k_1h(c: &mut Criterion, env: &Environment) {
         .collect();
     let t0 = iss().1.epoch();
     let t1 = t0 + 3600.0;
-    let pop = Population::from_elements(env, &elements, t0);
+    let config = EngineConfig::default();
+    let pop = Population::from_elements(env, &elements, t0, &config.steps);
     assert_eq!(pop.objects().len(), 1000, "rejected: {:?}", pop.rejected());
-    let sites: Vec<SiteGeometry> = [
+    let sites: Vec<TestRadar> = [
         (67.857, 20.964, 0.4),
         (-35.402, 148.982, 0.69),
         (78.23, 15.39, 0.5),
@@ -112,7 +117,9 @@ fn step_window_1k_1h(c: &mut Criterion, env: &Environment) {
     .map(|&(lat, lon, alt)| {
         let site =
             Site::new(String::new(), Deg(lat), Deg(lon), Km(alt)).unwrap_or_else(|e| panic!("{e}"));
-        SiteGeometry::new(env, &site, Deg(10.0), Km(45_000.0)).unwrap_or_else(|e| panic!("{e}"))
+        let geometry = SiteGeometry::new(env, &site, Deg(10.0), Km(45_000.0))
+            .unwrap_or_else(|e| panic!("{e}"));
+        TestRadar::new("bench", geometry)
     })
     .collect();
     let truth = truth();
@@ -121,7 +128,7 @@ fn step_window_1k_1h(c: &mut Criterion, env: &Environment) {
     group.bench_function("step_window_1k_1h", |b| {
         b.iter_batched(
             || pop.clone(),
-            |mut pop| pop.advance(env, &truth, t1, &sites),
+            |mut pop| pop.advance(env, &truth, t1, &sites, &config),
             BatchSize::LargeInput,
         );
     });

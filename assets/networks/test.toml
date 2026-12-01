@@ -1,0 +1,188 @@
+# The 20 fictitious sites of the benchmark gate, as radars.
+#
+# A copy of `xtask/src/bench_gate.rs` (`SITES`, `MIN_ELEVATION_DEG`,
+# `MAX_RANGE_KM`): longitudes every 18°, latitudes alternating +35° and
+# -35°, all at sea level. `crates/argus-io/tests/assets.rs` pins the two
+# equal; change them together. Not real sensors.
+
+schema_version = 1
+
+[[sensor]]
+id = "test-00"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = -180.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-01"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = -162.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-02"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = -144.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-03"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = -126.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-04"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = -108.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-05"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = -90.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-06"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = -72.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-07"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = -54.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-08"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = -36.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-09"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = -18.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-10"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = 0.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-11"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = 18.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-12"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = 36.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-13"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = 54.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-14"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = 72.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-15"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = 90.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-16"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = 108.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-17"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = 126.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-18"
+kind = "radar"
+latitude_deg = 35.0
+longitude_deg = 144.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0
+
+[[sensor]]
+id = "test-19"
+kind = "radar"
+latitude_deg = -35.0
+longitude_deg = 162.0
+altitude_km = 0.0
+min_elevation_deg = 10.0
+max_range_km = 6000.0

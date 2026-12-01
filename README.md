@@ -9,13 +9,15 @@ optical telescopes observe Earth-orbiting objects, produce measurements,
 determine orbits and maintain a catalog — to answer questions such as
 *"what does an extra radar in Australia buy us?"*
 
-**Status: milestone M1a, data and propagation.** `argus` fetches and verifies
-the ephemeris, Earth-orientation and catalog data, and propagates catalog
-objects with SGP4 or a numerical force model to GCRF states and look angles
-from a ground site; the checks against published references are on the
-[validation](docs/validation.md) page. Sensors and the simulation engine
-arrive in M1b, the 3D player and browser demo in M2 — see the
-[milestones](docs/spec.md#9-milestones).
+**Status: milestone M1b, engine and coverage.** `argus` fetches and
+verifies the ephemeris, Earth-orientation and catalog data, propagates
+catalog objects with SGP4 or a numerical force model, and simulates a
+network of radars and optical telescopes described in a scenario file: it
+finds every pass of every object over every sensor and reports coverage and
+the gaps between passes, for one network or as a comparison of two. The checks
+against published references and reference runs are on the
+[validation](docs/validation.md) page. The 3D player and browser demo
+arrive in M2 — see the [milestones](docs/spec.md#9-milestones).
 
 ## Example
 
@@ -48,18 +50,65 @@ binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 
+## Network coverage in two commands
+
+What does a radar in Western Australia add to the public network? Two
+commands answer it: `argus run` simulates a scenario, and
+`argus report --compare` compares two runs. The example scenarios in
+`assets/scenarios/` differ only in that radar. They use the bundled
+catalog sample (100 objects) over one day and need the pinned data and an
+Earth-orientation snapshot (`argus data fetch pinned`, `argus data fetch earth-orientation`):
+
+```sh
+argus run assets/scenarios/baseline.toml --out runs/baseline
+argus run assets/scenarios/plus-australia.toml --out runs/plus-australia
+argus report runs/baseline --compare runs/plus-australia
+```
+
+Each run takes under a second on a desktop machine and writes its passes,
+metrics and a Markdown and HTML report; the comparison goes to
+`runs/baseline/compare-plus-australia/`. For a release build without
+installing, replace `argus` with `cargo run --release -p argus-cli --`.
+Selected rows from its `report.md`, A being the baseline and B the
+baseline plus the radar (four rows for all objects, two for LEO and one
+from the sensor table):
+
+| Metric | A | B | Δ | Δ % |
+| :--- | ---: | ---: | ---: | ---: |
+| Seen | 98.0 % | 98.0 % | 0.0 pp | 0.0 % |
+| Visible time | 27.5 % | 28.4 % | +0.9 pp | +3.4 % |
+| Mean wait | 1 h 12 min 51 s | 1 h 10 min 37 s | -2 min 13 s | -3.1 % |
+| Time in gaps > 1 h | 62.8 % | 52.4 % | -10.4 pp | -16.6 % |
+| LEO mean wait | 30 min 06 s | 26 min 51 s | -3 min 15 s | -10.8 % |
+| LEO time in gaps > 1 h | 67.6 % | 52.3 % | -15.2 pp | -22.5 % |
+| `exmouth-radar` passes | — | 207 | — | — |
+
+The radar sees no object that the network missed, but it adds 207 passes,
+mostly of LEO objects. A gap is a stretch in which no sensor sees an
+object, the stretches before its first and after its last pass included.
+The mean wait, the expected time from a random moment until the next pass,
+falls by 11 % for LEO, and the share of LEO object-time spent in gaps
+longer than an hour falls from 67.6 % to 52.3 %: the new passes split LEO
+gaps of one to two hours (813 of them in A, 622 in B) into gaps of 15 min
+to 1 h. Nothing changes for GEO and NSO objects, which the radar's 2000 km
+range does not reach. The report also has the max gap per object and
+paired histograms of gap counts by length.
+The [usage guide](docs/usage/run.md) describes the scenario format, the
+run directory, the metrics and the comparison.
+
 ## Performance
 
-The truth propagator with coarse-step visibility covers 40,000 objects
-(33,015 from a Space-Track snapshot plus 6,985 synthetic copies), 20 sites
-and 7 days in 1 h windows. Hardware: Intel Core i5-14600K, Linux under
-WSL2, release build
+A full run covers 40,000 objects (33,015 from a Space-Track snapshot plus
+6,985 synthetic copies) with numerical truth, the 20 radars of the test
+network and 7 days in 1 h windows. The wall time covers population
+initialisation, the engine, the run files, the metrics and the report.
+Hardware: Intel Core i5-14600K, Linux under WSL2, release build
 ([ADR 0016](docs/adr/0016-performance-gate.md)):
 
-| threads | objects | rejected | samples | visible | wall (s) |
-|--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 35 | 1044023184 | 522134969 | 39.8 |
-| 20 | 40000 | 35 | 1044023184 | 522134969 | 27.4 |
+| threads | objects | rejected | samples | passes | wall (s) |
+|--------:|--------:|---------:|--------:|-------:|---------:|
+| 8 | 40000 | 35 | 1044023184 | 20711036 | 120.8 |
+| 20 | 40000 | 35 | 1044023184 | 20711036 | 106.2 |
 
 To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
 `argus data fetch catalog --source spacetrack`. The `cargo xtask` alias
@@ -69,6 +118,8 @@ builds in debug, which only the quick variant accepts: `cargo xtask bench-gate
 ## Documentation
 
 - [Specification](docs/spec.md): goals, scope, architecture, milestones.
+- [Running scenarios](docs/usage/run.md): scenario format, networks,
+  `argus run`, `argus report` and comparisons.
 - [Validation](docs/validation.md): checks against published references.
 - [Architecture decision records](docs/adr/README.md).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md).

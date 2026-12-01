@@ -10,3 +10,13 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+argus-astro = { path = "../argus-astro" }
+argus-core = { path = "../argus-core" }
+nalgebra.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+argus-io = { path = "../argus-io", features = ["test-support"] }
+proptest.workspace = true

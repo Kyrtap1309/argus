@@ -7,10 +7,12 @@ use super::body::Body;
 use super::density::density;
 use super::third_body::{MU_MOON, MU_SUN, third_body};
 
-/// The Earth's gravitational parameter (km³/s²).
-pub(crate) const MU_EARTH: f64 = 398_600.441_8;
-/// The Earth's equatorial radius (km).
-pub(crate) const EARTH_RADIUS_KM: f64 = 6378.137;
+/// The Earth's gravitational parameter (km³/s²), shared with the orbit
+/// classification.
+pub(crate) const MU_EARTH: f64 = argus_core::orbit_class::MU_EARTH_KM3_S2;
+/// The Earth's equatorial radius (km), shared with the orbit
+/// classification.
+pub(crate) const EARTH_RADIUS_KM: f64 = argus_core::orbit_class::EARTH_EQUATORIAL_RADIUS_KM;
 /// The flattening of the WGS-84 ellipsoid.
 pub(crate) const EARTH_FLATTENING: f64 = 1.0 / 298.257_223_563;
 /// The Earth's rotation rate (rad/s).
@@ -186,6 +188,26 @@ fn drag(
     -0.5e3 * rho_kg_m3 * cd_area_mass_m2_kg * v_rel.norm() * v_rel
 }
 
+/// Whether a point at `r_km` lies in the Earth's cylindrical shadow from
+/// the Sun at `sun_km`: behind the Earth's centre, and closer than the
+/// equatorial radius to the Earth–Sun axis.
+///
+/// Both vectors are relative to the Earth's centre, in any one frame. This
+/// is the shadow model of the solar radiation pressure force.
+#[must_use]
+pub fn in_earth_shadow(r_km: &Vector3<f64>, sun_km: &Vector3<f64>) -> bool {
+    in_earth_shadow_unit(r_km, &sun_km.normalize())
+}
+
+/// [`in_earth_shadow`] with the Sun direction `sun_hat` already normalised,
+/// for callers that test many points against one Sun position.
+#[inline]
+#[must_use]
+pub fn in_earth_shadow_unit(r: &Vector3<f64>, sun_hat: &Vector3<f64>) -> bool {
+    let along = r.dot(sun_hat);
+    along < 0.0 && (r - along * sun_hat).norm() < EARTH_RADIUS_KM
+}
+
 /// Cannonball solar radiation pressure, zero inside the cylindrical shadow.
 fn solar_radiation_pressure(
     r: &Vector3<f64>,
@@ -193,8 +215,7 @@ fn solar_radiation_pressure(
     sun_hat: &Vector3<f64>,
     cr_area_mass_m2_kg: f64,
 ) -> Vector3<f64> {
-    let along = r.dot(sun_hat);
-    if along < 0.0 && (r - along * sun_hat).norm() < EARTH_RADIUS_KM {
+    if in_earth_shadow_unit(r, sun_hat) {
         return Vector3::zeros();
     }
     let from_sun = r - sun_km;
@@ -264,5 +285,68 @@ mod tests {
         );
         assert!(lit.x < 0.0);
         assert_abs_diff_eq!(lit.norm(), 4.56e-9 * 0.013, epsilon = 1e-14);
+    }
+
+    #[test]
+    fn shadow_matches_srp() {
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed, TestRunner};
+
+        // Points anywhere out to GEO, and as many again within 50 km of the
+        // shadow cylinder, where an inconsistency between the two would show.
+        let direction = (-1.0..1.0_f64, 0.0..std::f64::consts::TAU);
+        let strategy = (
+            direction.clone(),
+            direction,
+            prop_oneof![
+                (6400.0..45_000.0_f64, Just(None)),
+                (
+                    6400.0..45_000.0_f64,
+                    (EARTH_RADIUS_KM - 50.0..EARTH_RADIUS_KM + 50.0).prop_map(Some)
+                ),
+            ],
+        );
+        let unit = |(z, phi): (f64, f64)| {
+            let rho = (1.0 - z * z).sqrt();
+            Vector3::new(rho * phi.cos(), rho * phi.sin(), z)
+        };
+        let mut runner = TestRunner::new(Config {
+            failure_persistence: None,
+            rng_seed: RngSeed::Fixed(7),
+            ..Config::with_cases(1000)
+        });
+        let shadowed = std::cell::Cell::new(0_u32);
+        runner
+            .run(&strategy, |(sun_dir, point_dir, (radius, off_axis))| {
+                let sun_hat = unit(sun_dir);
+                let sun = AU_KM * sun_hat;
+                let r = match off_axis {
+                    // A point behind the Earth at `off_axis` from the axis.
+                    Some(d) => {
+                        let across = unit(point_dir);
+                        let across = (across - across.dot(&sun_hat) * sun_hat).normalize();
+                        -radius * sun_hat + d * across
+                    }
+                    None => radius * unit(point_dir),
+                };
+                let in_shadow = in_earth_shadow(&r, &sun);
+                if in_shadow {
+                    shadowed.set(shadowed.get() + 1);
+                }
+                let srp = solar_radiation_pressure(&r, &sun, &sun_hat, 0.013);
+                prop_assert_eq!(in_shadow, srp == Vector3::zeros(), "r {:?}", r);
+                Ok(())
+            })
+            .unwrap();
+        assert!(shadowed.get() > 100, "only {} shadowed", shadowed.get());
+    }
+
+    #[test]
+    fn shadow_is_a_cylinder_behind_the_earth() {
+        let sun = Vector3::new(AU_KM, 0.0, 0.0);
+        assert!(in_earth_shadow(&Vector3::new(-7000.0, 6000.0, 0.0), &sun));
+        assert!(!in_earth_shadow(&Vector3::new(-7000.0, 6500.0, 0.0), &sun));
+        assert!(!in_earth_shadow(&Vector3::new(7000.0, 0.0, 0.0), &sun));
+        assert!(in_earth_shadow(&Vector3::new(-42_164.0, 0.0, 6000.0), &sun));
     }
 }

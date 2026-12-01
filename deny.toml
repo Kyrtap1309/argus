@@ -25,6 +25,14 @@ allow = [
 name = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
 
+# The run format (ADR 0018) uses parquet, whose hasher (ahash) seeds itself
+# at compile time on wasm32 through const-random, whose build-time proc macro
+# uses tiny-keccak. CC0 is a public-domain dedication; allowed for this crate
+# only.
+[[licenses.exceptions]]
+name = "tiny-keccak"
+allow = ["CC0-1.0"]
+
 [licenses.private]
 # The argus crates are unpublished (publish = false) and licensed in Cargo.toml.
 ignore = true
@@ -37,6 +45,7 @@ multiple-versions = "deny"
 # Duplicates from dependencies that have not caught up; remove an entry when
 # its duplicate disappears from Cargo.lock.
 skip = [
+  { crate = "getrandom@0.2.17", reason = "ring (rustls) is still on getrandom 0.2; parquet's ahash uses 0.4" },
   { crate = "syn@2.0.119", reason = "proc-macro crates still on syn 2" },
   { crate = "unicode-width@0.1.14", reason = "older dependency of a dependency" },
   { crate = "windows-sys@0.52.0", reason = "older dependency of a dependency" },
@@ -45,5 +54,5 @@ skip = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The differential-equations fork patched in by Cargo.toml (ADR 0012).
-allow-git = ["https://github.com/Kyrtap1309/differential-equations"]
+# Unreleased upstream differential-equations patched in by Cargo.toml (ADR 0012).
+allow-git = ["https://github.com/Ryan-D-Gast/differential-equations"]

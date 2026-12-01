@@ -2,6 +2,7 @@
 
 mod commands;
 mod error;
+mod progress;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;

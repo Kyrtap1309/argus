@@ -36,8 +36,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo xtask bench-gate` and a CI job that runs the tests against
   downloaded data.
 - Validation page with the checks against published references.
-- Architecture decision record 0016: the performance gate result (40k
-  objects, 7 days, 42 s on 8 threads). Numerical truth propagation stays
-  the truth model for the whole population.
+- Architecture decision record 0016: the performance gate result.
+  Numerical truth propagation stays the truth model for the whole
+  population.
+- Architecture decision records 0017–0019: discrete-event engine with a
+  total event order, run directory format, metrics in their own crate.
+- ESA orbit classes for catalog objects.
+- Geometric radar and optical sensor models.
+- Pass finding with coarse sampling, Hermite interpolation, bisection to
+  1 s and a peak search; `cargo run --release -p xtask -- pass-loss`
+  measures missed passes (ADR 0013).
+- Scenario format v1 (TOML with network files, population filters and
+  `[engine]` settings) and `argus scenario check`, with errors located in
+  the offending file and suggestions for misspelt names.
+- Sensor networks `public.toml` and `test.toml`, and the example scenarios
+  `baseline.toml` and `plus-australia.toml`.
+- `argus run`: simulates a scenario into a run directory, byte-identical on
+  any thread count except `timings.json`, with a progress line.
+- `argus report` and `argus report --compare`: coverage and gap metrics
+  per ESA orbit class, sensor use, and comparisons of two runs. See
+  [Running scenarios](docs/usage/run.md).
+- Usage guide for scenarios, runs and reports; validation of the pass
+  finding and the optical constraints.
+- CI checks the bundled scenarios and compares the run files of 1 and 4
+  threads on Linux, Windows and macOS.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

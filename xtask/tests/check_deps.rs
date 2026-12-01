@@ -224,6 +224,18 @@ fn every_real_member_has_exactly_one_rule() {
     assert_eq!(members, ruled);
 }
 
+#[test]
+fn metrics_rule_exists() {
+    let allowed = |name: &str| -> Option<&'static [&'static str]> {
+        RULES.iter().find(|r| r.krate == name).map(|r| r.allowed)
+    };
+    assert_eq!(allowed("argus-metrics"), Some(&["argus-core"][..]));
+    for user in ["argus-io", "argus-engine", "argus-gui"] {
+        let deps = allowed(user).expect("rule exists");
+        assert!(deps.contains(&"argus-metrics"), "{user} allows metrics");
+    }
+}
+
 // --- the `cargo xtask` binary ---
 
 fn xtask() -> Command {
@@ -270,5 +282,5 @@ fn unknown_command_is_named_with_exit_code_2() {
         .arg("bogus")
         .assert()
         .code(2)
-        .stderr(contains("error: unknown command 'bogus'"));
+        .stderr(contains("error: unrecognized subcommand 'bogus'"));
 }

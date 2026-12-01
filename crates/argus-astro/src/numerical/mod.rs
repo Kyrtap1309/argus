@@ -15,9 +15,9 @@ use nalgebra::{Vector3, Vector6};
 
 pub use body::Body;
 pub use density::harris_priester;
-pub(crate) use forces::EARTH_RADIUS_KM;
 use forces::EnvSample;
-pub use forces::{ForceModel, Zonal};
+pub(crate) use forces::{EARTH_RADIUS_KM, MU_EARTH};
+pub use forces::{ForceModel, Zonal, in_earth_shadow, in_earth_shadow_unit};
 pub use integrator::{Dop853, Integrator};
 
 use crate::{AstroError, Environment};
@@ -86,6 +86,13 @@ impl EnvTable {
                 moon_km,
             }],
         }
+    }
+
+    /// The Sun's position relative to the Earth at `epoch`, in GCRF (km),
+    /// interpolated as the force models see it. Epochs outside the window
+    /// take the nearest end's value.
+    pub(crate) fn sun_gcrf_km(&self, epoch: Epoch) -> Vector3<f64> {
+        self.at(self.offset_s(epoch)).sun_km
     }
 
     /// Fails unless `epoch` lies within the sampled window.
