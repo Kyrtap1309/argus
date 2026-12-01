@@ -101,6 +101,55 @@ jobs:
       # reports it as up to date.
       - run: target/debug/argus data fetch earth-orientation
       - run: target/debug/argus data verify
+      # Every bundled scenario must parse and validate; an empty glob fails.
+      - name: Check bundled scenarios
+        run: |
+          shopt -s nullglob
+          files=(assets/scenarios/*.toml)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "error: no scenarios in assets/scenarios" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            target/debug/argus scenario check "$f"
+          done
+      # ADR 0007: the same scenario gives byte-identical outputs on any thread
+      # count; only timings.json may differ. A file missing on either side
+      # fails, and so does comparing nothing.
+      - name: Compare runs across thread counts
+        run: |
+          out="$RUNNER_TEMP/determinism"
+          rm -rf "$out"
+          target/debug/argus run assets/scenarios/baseline.toml --out "$out/t1" --threads 1
+          target/debug/argus run assets/scenarios/baseline.toml --out "$out/t4" --threads 4
+          names=$( { ls -A "$out/t1"; ls -A "$out/t4"; } | sort -u)
+          compared=0
+          status=0
+          for name in $names; do
+            [ "$name" = timings.json ] && continue
+            for side in t1 t4; do
+              if [ ! -f "$out/$side/$name" ]; then
+                echo "error: $name missing from the $side run" >&2
+                status=1
+              fi
+            done
+            if [ -f "$out/t1/$name" ] && [ -f "$out/t4/$name" ]; then
+              cmp "$out/t1/$name" "$out/t4/$name" || status=1
+              compared=$((compared + 1))
+            fi
+          done
+          for name in run.json objects.parquet passes.parquet metrics.json report.md report.html; do
+            if [ ! -f "$out/t1/$name" ]; then
+              echo "error: expected output $name not written" >&2
+              status=1
+            fi
+          done
+          if [ "$compared" -eq 0 ]; then
+            echo "error: no files compared" >&2
+            exit 1
+          fi
+          echo "compared $compared files"
+          exit "$status"
       - if: runner.os != 'Linux'
         run: cargo test --workspace --locked
       - if: runner.os == 'Linux'

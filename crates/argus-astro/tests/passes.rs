@@ -266,27 +266,44 @@ fn boundaries_match_a_one_second_reference() {
     }
 }
 
+/// Window independence: the same scenario run in 600 s, 1 800 s, 3 600 s and
+/// 7 200 s windows finds the same passes. The 1 h default step grid divides
+/// every length, and the 6 h scenario is a whole number of each.
 #[test]
 fn pass_spanning_windows_is_one_pass() {
     let Some(env) = common::environment() else {
         return;
     };
-    let short = EngineConfig {
-        window: Seconds(600.0),
-        ..EngineConfig::default()
-    };
     let hourly = leo_scenario(&env, &EngineConfig::default());
-    let ten_minutes = leo_scenario(&env, &short);
+    assert_eq!(EngineConfig::default().window, Seconds(3600.0));
     println!("{} passes", hourly.len());
-    assert_eq!(hourly.len(), ten_minutes.len());
-    for (a, b) in hourly.iter().zip(&ten_minutes) {
-        assert_eq!((a.norad, a.sensor), (b.norad, b.sensor));
-        assert_eq!(
-            (a.start_truncated, a.end_truncated),
-            (b.start_truncated, b.end_truncated)
-        );
-        assert!(seconds(a.start, b.start).abs() <= 1.0, "{a:?} vs {b:?}");
-        assert!(seconds(a.end, b.end).abs() <= 1.0, "{a:?} vs {b:?}");
+    for window in [600.0, 1800.0, 7200.0] {
+        let config = EngineConfig {
+            window: Seconds(window),
+            ..EngineConfig::default()
+        };
+        let other = leo_scenario(&env, &config);
+        assert_eq!(hourly.len(), other.len(), "window {window} s");
+        for (a, b) in hourly.iter().zip(&other) {
+            assert_eq!(
+                (a.norad, a.sensor),
+                (b.norad, b.sensor),
+                "window {window} s"
+            );
+            assert_eq!(
+                (a.start_truncated, a.end_truncated),
+                (b.start_truncated, b.end_truncated),
+                "window {window} s: {a:?} vs {b:?}"
+            );
+            assert!(
+                seconds(a.start, b.start).abs() <= 1.0,
+                "window {window} s: {a:?} vs {b:?}"
+            );
+            assert!(
+                seconds(a.end, b.end).abs() <= 1.0,
+                "window {window} s: {a:?} vs {b:?}"
+            );
+        }
     }
 }
 
