@@ -1,6 +1,6 @@
 [package]
 name = "argus-io"
-description = "OMM catalogs and the data directory: fetching, snapshots and verification."
+description = "The file layer: OMM catalogs, the data directory, scenario files and run directories."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,7 @@ workspace = true
 argus-core = { path = "../argus-core" }
 directories.workspace = true
 miette.workspace = true
+parquet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sgp4.workspace = true

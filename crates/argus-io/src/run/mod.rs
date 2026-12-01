@@ -1,0 +1,297 @@
+//! Run directories (spec §4): the files a run leaves behind.
+//!
+//! [`write_run`] writes
+//!
+//! - `run.json`: what was run ([`RunInfo`]), the simulated period and the
+//!   sensors in resolved form, so a report needs no scenario files;
+//! - `objects.parquet`: the population, one row per object, in NORAD id
+//!   order;
+//! - `passes.parquet`: every pass, in [`argus_core::pass::Pass::sort_key`]
+//!   order;
+//! - `timings.json`: wall time and hardware ([`Timings`]).
+//!
+//! Every file but `timings.json` is a function of the run's inputs only, so
+//! it is byte-identical across rewrites and thread counts (ADR 0007): no
+//! timestamps, paths or host names, and Parquet's `created_by` is the
+//! crate's fixed default. Times are `i64` TAI nanoseconds since J1900.
+//!
+//! [`write_run`] checks those orders and does not sort: out-of-order input
+//! is a defect upstream and is reported as [`RunFileError::Unsorted`].
+//! [`read_run`] reads the first three back.
+
+mod json;
+mod parquet;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use argus_core::id::NoradId;
+use argus_core::run::{RunData, SensorRecord};
+use argus_core::{Duration, Epoch};
+use serde::{Deserialize, Serialize};
+
+use crate::scenario::Scenario;
+
+/// The name of the run description.
+pub const RUN_JSON: &str = "run.json";
+/// The name of the population table.
+pub const OBJECTS_PARQUET: &str = "objects.parquet";
+/// The name of the pass table.
+pub const PASSES_PARQUET: &str = "passes.parquet";
+/// The name of the wall-time and hardware record.
+pub const TIMINGS_JSON: &str = "timings.json";
+
+/// What was run: everything but the results, the timings and the hardware.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunInfo {
+    /// The version of Argus that made the run.
+    pub argus_version: String,
+    /// The resolved scenario.
+    pub scenario: Scenario,
+    /// The catalog file the population came from (a file name, not a path).
+    pub catalog_file: String,
+    /// The catalog file's SHA-256, lowercase hex.
+    pub catalog_sha256: String,
+    /// The name and SHA-256 of each pinned and Earth-orientation file used.
+    pub data_files: Vec<(String, String)>,
+}
+
+/// How long a run took and on what. The only run file that may differ
+/// between two runs of the same scenario.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Timings {
+    /// Wall-clock time of the run, in seconds.
+    pub wall_s: f64,
+    /// The number of worker threads.
+    pub threads: usize,
+    /// The CPU model, if known.
+    pub cpu: Option<String>,
+    /// The operating system.
+    pub os: String,
+}
+
+/// An error while writing or reading a run directory.
+#[derive(Debug, thiserror::Error)]
+pub enum RunFileError {
+    /// The run directory cannot be created.
+    #[error("cannot create run directory {}", path.display())]
+    CreateDir {
+        /// The directory.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// A file cannot be written.
+    #[error("cannot write {}", path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// A file cannot be read.
+    #[error("cannot read {}", path.display())]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// A JSON file cannot be written or is not valid.
+    #[error("{}: invalid JSON", path.display())]
+    Json {
+        /// The file.
+        path: PathBuf,
+        /// The underlying error.
+        source: serde_json::Error,
+    },
+    /// A Parquet file cannot be written or read.
+    #[error("{}: Parquet error", path.display())]
+    Parquet {
+        /// The file.
+        path: PathBuf,
+        /// The underlying error.
+        source: ::parquet::errors::ParquetError,
+    },
+    /// A file is readable but its contents are not a valid run file.
+    #[error("{}: {message}", path.display())]
+    Invalid {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        message: String,
+    },
+    /// A pass names a sensor that `run.json` does not list.
+    #[error("{}: unknown sensor id {id:?}", path.display())]
+    UnknownSensor {
+        /// The pass table.
+        path: PathBuf,
+        /// The sensor id.
+        id: String,
+    },
+    /// The scenario in `run.json` does not match its stored hash: the file
+    /// was edited or corrupted.
+    #[error("{}: scenario sha256 {stored} does not match its contents ({computed})", path.display())]
+    ScenarioHash {
+        /// The run description.
+        path: PathBuf,
+        /// The hash stored in the file.
+        stored: String,
+        /// The hash of the stored scenario.
+        computed: String,
+    },
+    /// A time does not fit a file time (`i64` TAI nanoseconds since J1900,
+    /// about 1608 to 2192).
+    #[error("time {time} is out of the range of i64 TAI nanoseconds since J1900")]
+    TimeOutOfRange {
+        /// The time.
+        time: Epoch,
+    },
+    /// The objects are not in strictly increasing NORAD id order, or the
+    /// passes not in strictly increasing [`argus_core::pass::Pass::sort_key`]
+    /// order.
+    #[error("{what} {index} and {} are out of order", index + 1)]
+    Unsorted {
+        /// `objects` or `passes`.
+        what: &'static str,
+        /// The position of the first element of the out-of-order pair.
+        index: usize,
+    },
+    /// A pass's sensor index is not a position in the run's sensor list.
+    #[error("a pass of {norad} has sensor index {index}, but the run has {count} sensors")]
+    SensorIndex {
+        /// The object of the pass.
+        norad: NoradId,
+        /// The sensor index.
+        index: u16,
+        /// The number of sensors.
+        count: usize,
+    },
+}
+
+/// Writes `run.json`, `objects.parquet`, `passes.parquet` and
+/// `timings.json` into `dir`, creating it if needed and replacing files of
+/// those names.
+///
+/// # Errors
+///
+/// [`RunFileError`] if the objects or passes are out of order
+/// ([`RunFileError::Unsorted`]), two sensors share an id, a time is out of
+/// range, a pass names a sensor index beyond `data.sensors`, or a file
+/// cannot be written.
+pub fn write_run(
+    dir: &Path,
+    info: &RunInfo,
+    data: &RunData,
+    timings: &Timings,
+) -> Result<(), RunFileError> {
+    check_sorted(data)?;
+    let run_json = dir.join(RUN_JSON);
+    check_sensor_ids(&run_json, &data.sensors)?;
+    fs::create_dir_all(dir).map_err(|source| RunFileError::CreateDir {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    write_file(&run_json, json::run_json(&run_json, info, data)?)?;
+    let objects = dir.join(OBJECTS_PARQUET);
+    write_file(&objects, parquet::objects(&objects, &data.objects)?)?;
+    let passes = dir.join(PASSES_PARQUET);
+    write_file(
+        &passes,
+        parquet::passes(&passes, &data.passes, &data.sensors)?,
+    )?;
+    let timings_json = dir.join(TIMINGS_JSON);
+    write_file(&timings_json, json::timings_json(&timings_json, timings)?)
+}
+
+/// Reads the run in `dir`: [`RunInfo`] and the [`RunData`] of `run.json`,
+/// `objects.parquet` and `passes.parquet`. `timings.json` is not read.
+///
+/// # Errors
+///
+/// [`RunFileError`] if a file is missing, unreadable or invalid, the
+/// scenario does not match its stored hash
+/// ([`RunFileError::ScenarioHash`]), or a pass names a sensor id that
+/// `run.json` does not list ([`RunFileError::UnknownSensor`]).
+pub fn read_run(dir: &Path) -> Result<(RunInfo, RunData), RunFileError> {
+    let run_json = dir.join(RUN_JSON);
+    let (info, start, end, sensors) = json::read_run_json(&run_json, &read_file(&run_json)?)?;
+    check_sensor_ids(&run_json, &sensors)?;
+    let objects = parquet::read_objects(&dir.join(OBJECTS_PARQUET))?;
+    let passes = parquet::read_passes(&dir.join(PASSES_PARQUET), &sensors)?;
+    Ok((
+        info,
+        RunData {
+            start,
+            end,
+            objects,
+            sensors,
+            passes,
+        },
+    ))
+}
+
+/// Checks the orders `run.json`'s readers rely on.
+fn check_sorted(data: &RunData) -> Result<(), RunFileError> {
+    let objects = data
+        .objects
+        .windows(2)
+        .position(|w| w[0].norad >= w[1].norad);
+    if let Some(index) = objects {
+        return Err(RunFileError::Unsorted {
+            what: "objects",
+            index,
+        });
+    }
+    let passes = data
+        .passes
+        .windows(2)
+        .position(|w| w[0].sort_key() >= w[1].sort_key());
+    if let Some(index) = passes {
+        return Err(RunFileError::Unsorted {
+            what: "passes",
+            index,
+        });
+    }
+    Ok(())
+}
+
+/// Checks that no two sensors share an id, so ids map back to indices.
+fn check_sensor_ids(path: &Path, sensors: &[SensorRecord]) -> Result<(), RunFileError> {
+    let mut seen = BTreeSet::new();
+    for sensor in sensors {
+        if !seen.insert(sensor.id.0.as_str()) {
+            return Err(RunFileError::Invalid {
+                path: path.to_path_buf(),
+                message: format!("sensor id {:?} appears more than once", sensor.id.0),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn write_file(path: &Path, bytes: Vec<u8>) -> Result<(), RunFileError> {
+    fs::write(path, bytes).map_err(|source| RunFileError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, RunFileError> {
+    fs::read(path).map_err(|source| RunFileError::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// `time` as a file time: `i64` TAI nanoseconds since J1900.
+fn tai_ns(time: Epoch) -> Result<i64, RunFileError> {
+    i64::try_from(time.to_tai_duration().total_nanoseconds())
+        .map_err(|_| RunFileError::TimeOutOfRange { time })
+}
+
+/// The time of the file time `ns`.
+fn epoch(ns: i64) -> Epoch {
+    Epoch::from_tai_duration(Duration::from_total_nanoseconds(i128::from(ns)))
+}

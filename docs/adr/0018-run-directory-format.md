@@ -39,3 +39,8 @@ A run directory holds:
   `passes.parquet`, which `argus-metrics` does (ADR 0019).
 - Changing a column, a sort order or the writer properties changes output
   bytes and needs a note here.
+- `parquet` is used without Arrow (`default-features = false`, `snap` only)
+  and builds for `wasm32-unknown-unknown`. On wasm32 its hasher (`ahash`)
+  seeds itself at compile time through `const-random`, whose proc macro
+  uses `tiny-keccak` (CC0-1.0, a public-domain dedication); `deny.toml`
+  allows CC0-1.0 for that crate only.
