@@ -11,14 +11,26 @@
 //!
 //! # Formats
 //!
+//! - Counts are grouped in threes with a narrow no-break space (U+202F),
+//!   in both formats, so a table cell never breaks inside a number:
+//!   `12 345`. Chart axes shorten large counts to `20 k` or `1.5 M`.
 //! - Shares are percentages to 0.1 % (`66.7 %`); differences of shares are
-//!   percentage points (`+33.3 pp`).
+//!   percentage points (`+33.3 pp`) and get no relative difference.
 //! - Durations are rounded to the second and written from the largest
-//!   non-zero unit down to seconds, lower units zero-padded: `45 s`,
-//!   `2 min 05 s`, `1 h 02 min 05 s`, `1 d 00 h 00 min 00 s`.
+//!   non-zero unit down to the smallest non-zero one, units in between
+//!   zero-padded: `45 s`, `2 min`, `2 min 05 s`, `1 h 00 min 05 s`, `1 d`.
+//!   Histogram bins use the same form (`0 s`, `1 min`, `≥ 1 d`).
+//! - Negative differences use the minus sign U+2212 (`−2 min`); zero has no
+//!   sign.
 //! - Times are UTC, ISO 8601 to the second: `2026-12-01T00:00:00Z`.
 //! - A missing value (a class or sensor absent from one run, a relative
-//!   change from 0, a gap histogram with no gaps) is `—`.
+//!   change from 0 or of a share, a gap histogram with no gaps) is `—`.
+//! - All objects (`all`) come before the orbit classes, which are in code
+//!   order and named once in a short glossary.
+//!
+//! A comparison says whether each difference is better, worse or no change
+//! in words, so it reads without colour; the HTML page also colours them.
+//! A difference that rounds to zero at the shown precision is no change.
 //!
 //! Every string from the inputs (scenario name, sensor ids, file names) is
 //! escaped for the format it lands in. [`Report::warnings`] holds plain
@@ -31,12 +43,14 @@ mod markdown;
 mod svg;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::time::utc;
+use argus_core::orbit_class::OrbitClass;
 use argus_core::scenario::PopulationFilter;
-use argus_metrics::{ClassMetrics, CompareRow, Comparison, GapLengths, Metrics, compare};
+use argus_metrics::{
+    Better, ClassMetrics, CompareRow, Comparison, GapLengths, Kind, Metric, Metrics, Scope,
+};
 
 use crate::run::{
     COMPARISON_JSON, METRICS_JSON, REPORT_HTML, REPORT_MD, RunFileError, RunInfo, write_file,
@@ -57,6 +71,18 @@ pub struct Report {
 /// The placeholder for a missing value.
 const NONE: &str = "—";
 
+/// The digit-group separator: a narrow no-break space.
+const GROUP: char = '\u{202F}';
+
+/// The minus sign of negative differences.
+const MINUS: char = '\u{2212}';
+
+/// The all-objects scope as shown in tables.
+const ALL: &str = "all";
+
+/// The metrics of the comparison headline, all objects.
+const HEADLINE: [Metric; 3] = [Metric::MeanWait, Metric::GapOver1h, Metric::SeenShare];
+
 /// Renders the report of one run.
 #[must_use]
 pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
@@ -69,7 +95,11 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
         ("Catalog sha256".into(), info.catalog_sha256.clone()),
         (
             "Objects".into(),
-            format!("{} ({} rejected)", metrics.objects, metrics.rejected),
+            format!(
+                "{} ({} rejected)",
+                count(metrics.objects),
+                count(metrics.rejected)
+            ),
         ),
         ("Argus version".into(), info.argus_version.clone()),
     ])];
@@ -85,13 +115,13 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
             .sensors
             .iter()
             .map(|(id, s)| {
-                vec![
+                cells([
                     id.clone(),
                     sensor_kind(info, id),
-                    s.passes.to_string(),
+                    count(s.passes),
                     duration(s.busy_s),
                     percent(s.busy_share),
-                ]
+                ])
             })
             .collect(),
         text_columns: 2,
@@ -99,16 +129,15 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
 
     blocks.push(Block::Heading("Gap count by length".into()));
     blocks.push(Block::Note(GAP_CHART_NOTE.into()));
-    let scopes = scopes(metrics);
-    let charts: Vec<Block> = scopes
-        .iter()
+    let charts: Vec<Block> = scopes(metrics)
+        .into_iter()
         .filter_map(|(name, c)| {
             let r = c.gap_lengths.as_ref()?;
             Some(Block::Histogram(Histogram {
-                title: format!("Gap count by length, {name} ({} gaps)", r.count),
+                title: format!("Gap count by length, {name} ({} gaps)", count(r.count)),
                 edges: r.histogram.iter().map(|&(e, _)| e).collect(),
                 series: vec![Series {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     counts: r.histogram.iter().map(|&(_, n)| n).collect(),
                 }],
             }))
@@ -131,13 +160,8 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
 /// The coverage tables of one run: the headline metrics, then the
 /// secondary gap figures.
 fn coverage_tables(metrics: &Metrics, blocks: &mut Vec<Block>) {
+    let scopes = scopes(metrics);
     blocks.push(Block::Heading("Coverage".into()));
-    let mut rows: Vec<Vec<String>> = metrics
-        .by_class
-        .iter()
-        .map(|(class, c)| coverage_row(class, c))
-        .collect();
-    rows.push(coverage_row("all", &metrics.all));
     blocks.push(Block::Table(Table {
         headers: [
             "Class",
@@ -151,9 +175,10 @@ fn coverage_tables(metrics: &Metrics, blocks: &mut Vec<Block>) {
         ]
         .map(String::from)
         .to_vec(),
-        rows,
+        rows: scopes.iter().map(|&(n, c)| coverage_row(n, c)).collect(),
         text_columns: 1,
     }));
+    blocks.extend(glossary(metrics.by_class.keys()));
     blocks.push(Block::Note(
         "Seen: objects with at least one pass. < 2 passes: objects with fewer than two \
          passes after merging overlapping passes. Visible time: mean share of the period \
@@ -165,12 +190,6 @@ fn coverage_tables(metrics: &Metrics, blocks: &mut Vec<Block>) {
          object-time spent in gaps longer than an hour."
             .into(),
     ));
-    let mut tail_rows: Vec<Vec<String>> = metrics
-        .by_class
-        .iter()
-        .map(|(class, c)| tail_row(class, c))
-        .collect();
-    tail_rows.push(tail_row("all", &metrics.all));
     blocks.push(Block::Table(Table {
         headers: [
             "Class",
@@ -181,7 +200,7 @@ fn coverage_tables(metrics: &Metrics, blocks: &mut Vec<Block>) {
         ]
         .map(String::from)
         .to_vec(),
-        rows: tail_rows,
+        rows: scopes.iter().map(|&(n, c)| tail_row(n, c)).collect(),
         text_columns: 1,
     }));
     blocks.push(Block::Note(
@@ -197,18 +216,29 @@ const GAP_CHART_NOTE: &str = "How many gaps between consecutive passes fall in e
      bin, pooled over the objects. A count, not a wait: one long gap counts once, \
      however long it is.";
 
-/// Renders the comparison of run `a` with run `b`: each run's inputs, the
-/// metrics side by side with their differences, and paired gap-count
-/// histograms. Warnings flag inputs that differ in ways that make the
-/// comparison less like for like.
+/// Renders the comparison of run `a` with run `b`, `comparison` being
+/// [`argus_metrics::compare`] of their metrics: a headline for all objects,
+/// each run's inputs, the metrics side by side with their differences, and
+/// paired gap-count histograms. Warnings flag inputs that differ in ways
+/// that make the comparison less like for like.
 #[must_use]
-pub fn render_compare(a: (&RunInfo, &Metrics), b: (&RunInfo, &Metrics)) -> Report {
+pub fn render_compare(
+    a: (&RunInfo, &Metrics),
+    b: (&RunInfo, &Metrics),
+    comparison: &Comparison,
+) -> Report {
     let (info_a, ma) = a;
     let (info_b, mb) = b;
     let warnings = warnings(info_a, info_b);
-    let mut blocks = vec![Block::Heading("Inputs".into()), inputs_table(a, b)];
-    compare_tables(ma, mb, &mut blocks);
-    paired_histograms(ma, mb, &mut blocks);
+    let mut blocks = headline_blocks(comparison);
+    blocks.push(Block::Heading("Inputs".into()));
+    blocks.push(inputs_table(a, b));
+    compare_tables(comparison, &mut blocks);
+    let names = [
+        format!("A {}", info_a.scenario.name),
+        format!("B {}", info_b.scenario.name),
+    ];
+    paired_histograms(ma, mb, &names, &mut blocks);
 
     finish(
         &format!(
@@ -220,11 +250,58 @@ pub fn render_compare(a: (&RunInfo, &Metrics), b: (&RunInfo, &Metrics)) -> Repor
     )
 }
 
+/// The headline of a comparison as plain-text lines, one per metric, for a
+/// terminal: `Mean wait (all objects): A 1 h 05 min, B 58 min 10 s,
+/// Δ −6 min 50 s, better`.
+#[must_use]
+pub fn headline(comparison: &Comparison) -> Vec<String> {
+    headline_rows(comparison)
+        .map(|row| {
+            let [label, a, b, delta, change] = headline_cells(row).map(|c| c.text);
+            format!("{label} (all objects): A {a}, B {b}, Δ {delta}, {change}")
+        })
+        .collect()
+}
+
+/// The headline rows that the comparison has.
+fn headline_rows(comparison: &Comparison) -> impl Iterator<Item = &CompareRow> {
+    HEADLINE
+        .into_iter()
+        .filter_map(|m| comparison.row(&Scope::All, m))
+}
+
+/// One headline row: label, A, B, difference and verdict.
+fn headline_cells(row: &CompareRow) -> [Cell; 5] {
+    let [label, a, b, delta, _, change] = compare_cells(label(row.metric), row);
+    [label, a, b, delta, change]
+}
+
+/// The headline section of a comparison.
+fn headline_blocks(comparison: &Comparison) -> Vec<Block> {
+    vec![
+        Block::Heading("Headline".into()),
+        Block::Table(Table {
+            headers: ["All objects", "A", "B", "Δ (B − A)", "Change"]
+                .map(String::from)
+                .to_vec(),
+            rows: headline_rows(comparison)
+                .map(|r| Vec::from(headline_cells(r)))
+                .collect(),
+            text_columns: 1,
+        }),
+        Block::Note(
+            "Lower is better for the mean wait and the time in gaps over 1 h, higher for \
+             the seen share. A difference that rounds to zero is no change."
+                .into(),
+        ),
+    ]
+}
+
 /// The inputs of two runs side by side.
 fn inputs_table(a: (&RunInfo, &Metrics), b: (&RunInfo, &Metrics)) -> Block {
     let ((info_a, ma), (info_b, mb)) = (a, b);
     let fact = |label: &str, f: &dyn Fn(&RunInfo, &Metrics) -> String| {
-        vec![label.to_owned(), f(info_a, ma), f(info_b, mb)]
+        cells([label.to_owned(), f(info_a, ma), f(info_b, mb)])
     };
     Block::Table(Table {
         headers: ["Input", "A", "B"].map(String::from).to_vec(),
@@ -236,76 +313,61 @@ fn inputs_table(a: (&RunInfo, &Metrics), b: (&RunInfo, &Metrics)) -> Block {
             fact("Catalog", &|i, _| i.catalog_file.clone()),
             fact("Catalog sha256", &|i, _| i.catalog_sha256.clone()),
             fact("Objects", &|_, m| {
-                format!("{} ({} rejected)", m.objects, m.rejected)
+                format!("{} ({} rejected)", count(m.objects), count(m.rejected))
             }),
-            fact("Sensors", &|_, m| m.sensors.len().to_string()),
+            fact("Sensors", &|_, m| count(m.sensors.len())),
             fact("Argus version", &|i, _| i.argus_version.clone()),
         ],
         text_columns: 3,
     })
 }
 
-/// The coverage and sensor tables of a comparison, A | B | Δ | Δ %.
-fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
-    let comparison = compare(ma, mb);
+/// The coverage and sensor tables of a comparison:
+/// A | B | Δ | Δ % | change.
+fn compare_tables(comparison: &Comparison, blocks: &mut Vec<Block>) {
     let mut sensor_rows = Vec::new();
-    let mut current: Option<(String, Vec<Vec<String>>)> = None;
-    let mut class_tables = Vec::new();
+    let mut class_tables: Vec<(&Scope, Vec<Vec<Cell>>)> = Vec::new();
     for row in &comparison.rows {
-        if let Some(id) = row
-            .metric
-            .strip_prefix("sensor.")
-            .and_then(|r| r.strip_suffix(".passes"))
-        {
-            sensor_rows.push(compare_row(id, Kind::Count, row));
-            continue;
-        }
-        let Some((scope, name)) = row.metric.split_once('.') else {
-            continue;
-        };
-        if current.as_ref().is_none_or(|(s, _)| s != scope) {
-            class_tables.extend(current.take());
-            current = Some((scope.to_owned(), Vec::new()));
-        }
-        let (label, kind) = match name {
-            "seen_share" => ("Seen", Kind::Share),
-            "fewer_than_two_share" => ("< 2 passes", Kind::Share),
-            "visible_time_share" => ("Visible time", Kind::Share),
-            "mean_wait_s" => ("Mean wait", Kind::Duration),
-            "max_gap_median_s" => ("Max gap (median)", Kind::Duration),
-            "max_gap_p95_s" => ("Max gap (p95)", Kind::Duration),
-            "gap_over_1h_share" => ("Time in gaps > 1 h", Kind::Share),
-            "gap_over_6h_share" => ("Time in gaps > 6 h", Kind::Share),
-            _ => (name, Kind::Plain),
-        };
-        if let Some((_, rows)) = current.as_mut() {
-            rows.push(compare_row(label, kind, row));
+        match &row.scope {
+            Scope::Sensor(id) => sensor_rows.push(Vec::from(compare_cells(id, row))),
+            scope @ (Scope::All | Scope::Class(_)) => {
+                let cells = Vec::from(compare_cells(label(row.metric), row));
+                match class_tables.last_mut() {
+                    Some((s, rows)) if *s == scope => rows.push(cells),
+                    _ => class_tables.push((scope, vec![cells])),
+                }
+            }
         }
     }
-    class_tables.extend(current);
     let compare_headers = |first: &str| {
-        vec![
-            first.to_owned(),
-            "A".to_owned(),
-            "B".to_owned(),
-            "Δ".to_owned(),
-            "Δ %".to_owned(),
-        ]
+        [first, "A", "B", "Δ (B − A)", "Δ %", "Change"]
+            .map(String::from)
+            .to_vec()
     };
     blocks.push(Block::Heading("Coverage".into()));
+    let mut codes = Vec::new();
     for (scope, rows) in class_tables {
-        blocks.push(Block::Subheading(scope));
+        let name = match scope {
+            Scope::Class(code) => {
+                codes.push(code);
+                code.as_str()
+            }
+            Scope::All | Scope::Sensor(_) => ALL,
+        };
+        blocks.push(Block::Subheading(name.to_owned()));
         blocks.push(Block::Table(Table {
             headers: compare_headers("Metric"),
             rows,
             text_columns: 1,
         }));
     }
+    blocks.extend(glossary(codes));
     blocks.push(Block::Note(
-        "Δ is B − A; for shares it is in percentage points (pp). Δ % is relative to A. \
-         A class or sensor missing from a run shows —. Gaps include the stretches before \
-         an object's first and after its last pass; lower is better for the mean wait, \
-         the max gap and the time in long gaps."
+        "Δ is B − A; for shares it is in percentage points (pp) and has no Δ %. Δ % is \
+         relative to A. A class or sensor missing from a run shows —. Gaps include the \
+         stretches before an object's first and after its last pass. Lower is better for \
+         < 2 passes, the mean wait, the max gap and the time in long gaps; higher for \
+         seen and visible time."
             .into(),
     ));
     blocks.push(Block::Heading("Sensor passes".into()));
@@ -316,24 +378,19 @@ fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
     }));
 }
 
-/// Paired gap-count histograms for every class (and `all`) with gaps
-/// between passes in either run.
-fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
+/// Paired gap-count histograms for `all` and every class with gaps between
+/// passes in either run. `names` labels the two series.
+fn paired_histograms(ma: &Metrics, mb: &Metrics, names: &[String; 2], blocks: &mut Vec<Block>) {
     blocks.push(Block::Heading("Gap count by length".into()));
     blocks.push(Block::Note(GAP_CHART_NOTE.into()));
-    let names: BTreeSet<String> = scopes(ma)
-        .into_iter()
-        .chain(scopes(mb))
-        .filter(|(_, c)| c.gap_lengths.is_some())
-        .map(|(n, _)| n)
+    let classes: BTreeSet<&str> = ma
+        .by_class
+        .keys()
+        .chain(mb.by_class.keys())
+        .map(String::as_str)
         .collect();
-    // `all` first, as in the comparison tables.
-    let ordered = names
-        .iter()
-        .filter(|n| *n == "all")
-        .chain(names.iter().filter(|n| *n != "all"));
     let mut any = false;
-    for name in ordered {
+    for name in std::iter::once(ALL).chain(classes) {
         let ra = scope(ma, name).and_then(|c| c.gap_lengths.as_ref());
         let rb = scope(mb, name).and_then(|c| c.gap_lengths.as_ref());
         let Some(edges) = ra.or(rb).map(|r| r.histogram.iter().map(|&(e, _)| e)) else {
@@ -344,20 +401,21 @@ fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
             Some(r) => r.histogram.iter().map(|&(_, n)| n).collect(),
             None => vec![0; edges.len()],
         };
-        let gaps = |r: Option<&GapLengths>| r.map_or(0, |r| r.count);
+        let gaps = |r: Option<&GapLengths>| count(r.map_or(0, |r| r.count));
+        let [na, nb] = names;
         blocks.push(Block::Histogram(Histogram {
             title: format!(
-                "Gap count by length, {name} (A {} gaps, B {} gaps)",
+                "Gap count by length, {name} ({na}: {} gaps, {nb}: {} gaps)",
                 gaps(ra),
                 gaps(rb)
             ),
             series: vec![
                 Series {
-                    name: "A".into(),
+                    name: na.clone(),
                     counts: counts(ra),
                 },
                 Series {
-                    name: "B".into(),
+                    name: nb.clone(),
                     counts: counts(rb),
                 },
             ],
@@ -450,10 +508,51 @@ struct Table {
     /// The column headers.
     headers: Vec<String>,
     /// The rows, each as long as `headers`.
-    rows: Vec<Vec<String>>,
+    rows: Vec<Vec<Cell>>,
     /// The number of leading text columns (left-aligned); the first labels
     /// the row and the rest hold numbers (right-aligned).
     text_columns: usize,
+}
+
+/// One table cell.
+struct Cell {
+    /// The text, which says everything; `verdict` only adds colour.
+    text: String,
+    /// Set on the verdict of a comparison row.
+    verdict: Option<Verdict>,
+}
+
+impl From<String> for Cell {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            verdict: None,
+        }
+    }
+}
+
+/// Plain cells from strings.
+fn cells<const N: usize>(texts: [String; N]) -> Vec<Cell> {
+    texts.into_iter().map(Cell::from).collect()
+}
+
+/// Whether a difference is an improvement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Better,
+    Worse,
+    NoChange,
+}
+
+impl Verdict {
+    /// The verdict in words.
+    fn word(self) -> &'static str {
+        match self {
+            Verdict::Better => "better",
+            Verdict::Worse => "worse",
+            Verdict::NoChange => "no change",
+        }
+    }
 }
 
 /// A histogram over the fixed gap-length bins, with one or two series.
@@ -468,24 +567,24 @@ struct Histogram {
 
 /// One series of a histogram.
 struct Series {
-    /// The series name (a class code, or `A` / `B`).
+    /// The series name (a class code, or a run such as `A baseline`).
     name: String,
     /// One count per bin.
     counts: Vec<usize>,
 }
 
 impl Histogram {
-    /// The bin labels: the lower edges, compact, the last one open-ended
-    /// (`0`, `1m`, `5m`, …, `8h`, `≥1d`).
+    /// The bin labels: the lower edges as durations, the last one
+    /// open-ended (`0 s`, `1 min`, …, `8 h`, `≥ 1 d`).
     fn labels(&self) -> Vec<String> {
         let last = self.edges.len().saturating_sub(1);
         self.edges
             .iter()
             .enumerate()
             .map(|(i, &e)| {
-                let label = edge_label(e);
+                let label = duration(e);
                 if i == last {
-                    format!("≥{label}")
+                    format!("≥ {label}")
                 } else {
                     label
                 }
@@ -502,11 +601,11 @@ impl Histogram {
             .into_iter()
             .enumerate()
             .map(|(i, label)| {
-                let mut row = vec![label];
+                let mut row = vec![Cell::from(label)];
                 row.extend(
                     self.series
                         .iter()
-                        .map(|s| s.counts.get(i).copied().unwrap_or(0).to_string()),
+                        .map(|s| Cell::from(count(s.counts.get(i).copied().unwrap_or(0)))),
                 );
                 row
             })
@@ -636,7 +735,7 @@ fn population(filter: &PopulationFilter) -> String {
         parts.push(format!("NORAD ids {}", ids.join(", ")));
     }
     if let Some(limit) = filter.limit {
-        parts.push(format!("at most {limit} objects"));
+        parts.push(format!("at most {} objects", count(limit)));
     }
     if parts.is_empty() {
         "every object".to_owned()
@@ -645,89 +744,123 @@ fn population(filter: &PopulationFilter) -> String {
     }
 }
 
-/// What a compared value measures, for formatting.
-#[derive(Clone, Copy)]
-enum Kind {
-    /// A share in `[0, 1]`.
-    Share,
-    /// A duration in seconds.
-    Duration,
-    /// A count.
-    Count,
-    /// Anything else.
-    Plain,
+/// The row label of a compared metric.
+fn label(metric: Metric) -> &'static str {
+    match metric {
+        Metric::SeenShare => "Seen",
+        Metric::FewerThanTwoShare => "< 2 passes",
+        Metric::VisibleTimeShare => "Visible time",
+        Metric::MeanWait => "Mean wait",
+        Metric::MaxGapMedian => "Max gap (median)",
+        Metric::MaxGapP95 => "Max gap (p95)",
+        Metric::GapOver1h => "Time in gaps > 1 h",
+        Metric::GapOver6h => "Time in gaps > 6 h",
+        Metric::Passes => "Passes",
+    }
 }
 
-/// One table row of a comparison. A value a run does not have, and a
-/// difference that needs both, shows `—`.
-fn compare_row(label: &str, kind: Kind, row: &CompareRow) -> Vec<String> {
+/// Whether the difference of `row` is better, worse or no change, judged
+/// at the precision it is shown with; `None` without a difference or for a
+/// metric that is neither better nor worse when it grows.
+fn verdict(row: &CompareRow) -> Option<Verdict> {
+    let better = row.metric.better()?;
+    let delta = row.delta?;
+    let shown = match row.metric.kind() {
+        Kind::Share => tidy(100.0 * delta),
+        Kind::Duration | Kind::Count => delta.round(),
+    };
+    Some(if shown == 0.0 || !shown.is_finite() {
+        Verdict::NoChange
+    } else if (shown < 0.0) == (better == Better::Lower) {
+        Verdict::Better
+    } else {
+        Verdict::Worse
+    })
+}
+
+/// One table row of a comparison: label, A, B, Δ, Δ % and the verdict. A
+/// value a run does not have, and a difference that needs both, shows `—`.
+fn compare_cells(label: &str, row: &CompareRow) -> [Cell; 6] {
+    let kind = row.metric.kind();
     let value = |x: f64| match kind {
         Kind::Share => percent(x),
         Kind::Duration => duration(x),
-        Kind::Count | Kind::Plain => number(x),
+        Kind::Count => number(x),
     };
     let delta = |x: f64| match kind {
         Kind::Share => signed(100.0 * x, " pp"),
         Kind::Duration => signed_duration(x),
-        Kind::Count | Kind::Plain => signed_number(x),
+        Kind::Count => signed_number(x),
     };
-    let or_none = |x: Option<String>| x.unwrap_or_else(|| NONE.to_owned());
-    vec![
-        label.to_owned(),
+    let or_none = |x: Option<String>| Cell::from(x.unwrap_or_else(|| NONE.to_owned()));
+    let verdict = verdict(row);
+    [
+        Cell::from(label.to_owned()),
         or_none(row.a.map(value)),
         or_none(row.b.map(value)),
         or_none(row.delta.map(delta)),
         or_none(row.delta_pct.map(|p| signed(p, " %"))),
+        Cell {
+            text: verdict.map_or(NONE, Verdict::word).to_owned(),
+            verdict,
+        },
     ]
 }
 
 /// One row of the main coverage table.
-fn coverage_row(name: &str, c: &ClassMetrics) -> Vec<String> {
-    vec![
+fn coverage_row(name: &str, c: &ClassMetrics) -> Vec<Cell> {
+    cells([
         name.to_owned(),
-        c.objects.to_string(),
+        count(c.objects),
         percent(c.seen_share),
         percent(c.fewer_than_two_share),
         percent(c.visible_time_share),
         duration(c.mean_wait_s),
         duration(c.max_gap_median_s),
-        percent(gap_over(c, 3_600.0)),
-    ]
+        percent(c.gap_over_1h_share),
+    ])
 }
 
 /// One row of the secondary gap table.
-fn tail_row(name: &str, c: &ClassMetrics) -> Vec<String> {
+fn tail_row(name: &str, c: &ClassMetrics) -> Vec<Cell> {
     let lengths = c.gap_lengths.as_ref();
-    vec![
+    cells([
         name.to_owned(),
         duration(c.max_gap_p95_s),
-        percent(gap_over(c, 21_600.0)),
-        lengths.map_or(0, |l| l.count).to_string(),
+        percent(c.gap_over_6h_share),
+        count(lengths.map_or(0, |l| l.count)),
         lengths.map_or_else(|| NONE.to_owned(), |l| duration(l.max_s)),
-    ]
+    ])
 }
 
-/// The share of time in gaps longer than `threshold_s`, or NaN (shown as
-/// `—`) if the metrics do not report that threshold.
-fn gap_over(c: &ClassMetrics, threshold_s: f64) -> f64 {
-    c.gap_over_share
-        .iter()
-        .find(|&&(t, _)| t.to_bits() == threshold_s.to_bits())
-        .map_or(f64::NAN, |&(_, share)| share)
+/// The glossary line for the class codes shown, in their order; `None`
+/// if there are none.
+fn glossary<'a>(codes: impl IntoIterator<Item = &'a String>) -> Option<Block> {
+    let names: Vec<String> = codes
+        .into_iter()
+        .filter_map(|code| {
+            let class: OrbitClass = code.parse().ok()?;
+            Some(format!("{code} {}", class.name()))
+        })
+        .collect();
+    (!names.is_empty()).then(|| {
+        Block::Note(format!(
+            "Orbit classes (ESA): {}; {ALL} is every object.",
+            names.join(", ")
+        ))
+    })
 }
 
-/// The classes of a run by code, then `all`.
-fn scopes(m: &Metrics) -> Vec<(String, &ClassMetrics)> {
-    m.by_class
-        .iter()
-        .map(|(k, c)| (k.clone(), c))
-        .chain(std::iter::once(("all".to_owned(), &m.all)))
+/// `all`, then the classes of a run by code.
+fn scopes(m: &Metrics) -> Vec<(&str, &ClassMetrics)> {
+    std::iter::once((ALL, &m.all))
+        .chain(m.by_class.iter().map(|(k, c)| (k.as_str(), c)))
         .collect()
 }
 
 /// The metrics of a class code or `all`.
 fn scope<'m>(m: &'m Metrics, name: &str) -> Option<&'m ClassMetrics> {
-    if name == "all" {
+    if name == ALL {
         Some(&m.all)
     } else {
         m.by_class.get(name)
@@ -754,6 +887,20 @@ fn period(info: &RunInfo) -> String {
     )
 }
 
+/// A count with its digits grouped in threes.
+fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3 * GROUP.len_utf8());
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            out.push(GROUP);
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A share as a percentage to 0.1 %.
 fn percent(share: f64) -> String {
     if share.is_finite() {
@@ -763,17 +910,24 @@ fn percent(share: f64) -> String {
     }
 }
 
+/// `text` with the sign of `x`: `+` or `−`, none for zero.
+fn with_sign(x: f64, text: String) -> String {
+    if x > 0.0 {
+        format!("+{text}")
+    } else if x < 0.0 {
+        format!("{MINUS}{text}")
+    } else {
+        text
+    }
+}
+
 /// A number with a sign and a unit, to 0.1; zero has no sign.
 fn signed(x: f64, unit: &str) -> String {
     if !x.is_finite() {
         return NONE.to_owned();
     }
     let x = tidy(x);
-    if x == 0.0 {
-        format!("0.0{unit}")
-    } else {
-        format!("{x:+.1}{unit}")
-    }
+    with_sign(x, format!("{:.1}{unit}", x.abs()))
 }
 
 /// `x` rounded to 0.1, with a negative zero made positive.
@@ -782,39 +936,39 @@ fn tidy(x: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
-/// A plain value: an integer when it is one, else to 0.1.
+/// A non-negative count held as a float: grouped when it is a whole
+/// number, else to 0.1.
 fn number(x: f64) -> String {
-    if !x.is_finite() {
+    if !x.is_finite() || x < 0.0 {
         NONE.to_owned()
-    } else if x.fract() == 0.0 && x.abs() < 1e15 {
-        format!("{x:.0}")
+    } else if x.fract() == 0.0 && x < 1e15 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a whole number in [0, 1e15)"
+        )]
+        count(x as usize)
     } else {
         format!("{:.1}", tidy(x))
     }
 }
 
-/// A signed plain value; zero has no sign.
+/// A signed count; zero has no sign.
 fn signed_number(x: f64) -> String {
-    if !x.is_finite() {
-        NONE.to_owned()
-    } else if x > 0.0 {
-        format!("+{}", number(x))
-    } else if x < 0.0 {
-        format!("-{}", number(-x))
+    if x.is_finite() {
+        with_sign(x, number(x.abs()))
     } else {
-        "0".to_owned()
+        NONE.to_owned()
     }
 }
 
-/// A signed duration; zero has no sign.
+/// A signed duration; one that rounds to `0 s` has no sign.
 fn signed_duration(s: f64) -> String {
     let text = duration(s.abs());
-    if !s.is_finite() || text == "0 s" || text == NONE {
+    if text == "0 s" || text == NONE {
         text
-    } else if s > 0.0 {
-        format!("+{text}")
     } else {
-        format!("-{text}")
+        with_sign(s, text)
     }
 }
 
@@ -831,37 +985,28 @@ fn duration(s: f64) -> String {
         reason = "checked finite, non-negative and below 2^53 above"
     )]
     let total = s.round() as u64;
-    let (d, rest) = (total / 86_400, total % 86_400);
-    let (h, rest) = (rest / 3_600, rest % 3_600);
-    let (m, sec) = (rest / 60, rest % 60);
-    let mut out = String::new();
-    if d > 0 {
-        let _ = write!(out, "{d} d {h:02} h {m:02} min {sec:02} s");
-    } else if h > 0 {
-        let _ = write!(out, "{h} h {m:02} min {sec:02} s");
-    } else if m > 0 {
-        let _ = write!(out, "{m} min {sec:02} s");
-    } else {
-        let _ = write!(out, "{sec} s");
-    }
-    out
-}
-
-/// A bin edge in compact form: `0`, `1m`, `5m`, `1h`, `1d`.
-fn edge_label(s: f64) -> String {
-    let duration = duration(s);
-    if duration == NONE {
-        return duration;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "duration() accepted it: finite, non-negative, below 2^53"
-    )]
-    match s.round() as u64 {
-        0 => "0".to_owned(),
-        s => crate::scenario::duration::format(std::time::Duration::from_secs(s)),
-    }
+    let parts = [
+        (total / 86_400, "d"),
+        (total / 3_600 % 24, "h"),
+        (total / 60 % 60, "min"),
+        (total % 60, "s"),
+    ];
+    let Some(first) = parts.iter().position(|&(n, _)| n > 0) else {
+        return "0 s".to_owned();
+    };
+    let last = parts.iter().rposition(|&(n, _)| n > 0).unwrap_or(first);
+    parts[first..=last]
+        .iter()
+        .enumerate()
+        .map(|(i, &(n, unit))| {
+            if i == 0 {
+                format!("{n} {unit}")
+            } else {
+                format!("{n:02} {unit}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -873,14 +1018,19 @@ mod tests {
         assert_eq!(duration(0.0), "0 s");
         assert_eq!(duration(0.4), "0 s");
         assert_eq!(duration(45.0), "45 s");
+        assert_eq!(duration(120.0), "2 min");
         assert_eq!(duration(125.0), "2 min 05 s");
+        assert_eq!(duration(3_605.0), "1 h 00 min 05 s");
         assert_eq!(duration(3_725.0), "1 h 02 min 05 s");
-        assert_eq!(duration(86_400.0), "1 d 00 h 00 min 00 s");
+        assert_eq!(duration(7_200.0), "2 h");
+        assert_eq!(duration(86_400.0), "1 d");
+        assert_eq!(duration(86_700.0), "1 d 00 h 05 min");
         assert_eq!(duration(f64::NAN), NONE);
         assert_eq!(duration(-1.0), NONE);
-        assert_eq!(signed_duration(-125.0), "-2 min 05 s");
+        assert_eq!(signed_duration(-125.0), "\u{2212}2 min 05 s");
         assert_eq!(signed_duration(0.2), "0 s");
-        assert_eq!(signed_duration(60.0), "+1 min 00 s");
+        assert_eq!(signed_duration(-0.2), "0 s");
+        assert_eq!(signed_duration(60.0), "+1 min");
     }
 
     #[test]
@@ -890,10 +1040,20 @@ mod tests {
         assert_eq!(percent(f64::NAN), NONE);
         assert_eq!(signed(-0.01, " pp"), "0.0 pp");
         assert_eq!(signed(12.345, " %"), "+12.3 %");
-        assert_eq!(signed(-50.0, " %"), "-50.0 %");
+        assert_eq!(signed(-50.0, " %"), "\u{2212}50.0 %");
         assert_eq!(signed_number(3.0), "+3");
-        assert_eq!(signed_number(-2.0), "-2");
+        assert_eq!(signed_number(-2.0), "\u{2212}2");
+        assert_eq!(signed_number(-1_234.0), "\u{2212}1\u{202F}234");
         assert_eq!(signed_number(0.0), "0");
+    }
+
+    #[test]
+    fn counts_are_grouped() {
+        assert_eq!(count(0), "0");
+        assert_eq!(count(999), "999");
+        assert_eq!(count(1_000), "1\u{202F}000");
+        assert_eq!(count(1_234_567), "1\u{202F}234\u{202F}567");
+        assert_eq!(number(12_345.0), "12\u{202F}345");
     }
 
     #[test]
@@ -908,7 +1068,9 @@ mod tests {
         };
         assert_eq!(
             h.labels(),
-            ["0", "1m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "≥1d"]
+            [
+                "0 s", "1 min", "5 min", "15 min", "30 min", "1 h", "2 h", "4 h", "8 h", "≥ 1 d"
+            ]
         );
     }
 }

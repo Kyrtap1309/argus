@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Block, Doc, Table};
+use super::{Block, Cell, Doc, Table};
 
 /// Renders `doc` as Markdown.
 pub(super) fn render(doc: &Doc) -> String {
@@ -43,14 +43,14 @@ pub(super) fn render(doc: &Doc) -> String {
 
 /// Writes a pipe table.
 fn table_md(out: &mut String, table: &Table) {
-    let row = |out: &mut String, cells: &[String]| {
+    let row = |out: &mut String, cells: &mut dyn Iterator<Item = &str>| {
         out.push('|');
         for cell in cells {
             let _ = write!(out, " {} |", escape(cell));
         }
         out.push('\n');
     };
-    row(out, &table.headers);
+    row(out, &mut table.headers.iter().map(String::as_str));
     out.push('|');
     for i in 0..table.headers.len() {
         out.push_str(if i >= table.text_columns {
@@ -61,7 +61,7 @@ fn table_md(out: &mut String, table: &Table) {
     }
     out.push('\n');
     for cells in &table.rows {
-        row(out, cells);
+        row(out, &mut cells.iter().map(|c: &Cell| c.text.as_str()));
     }
 }
 

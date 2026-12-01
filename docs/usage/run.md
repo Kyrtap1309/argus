@@ -270,9 +270,9 @@ denominator; their passes before rejection count.
   - **Max gap** (`max_gap_median_s`, `max_gap_p95_s`): each object's
     longest gap, then the nearest-rank median and 95th percentile over the
     objects (the value of rank ⌈p/100 · N⌉).
-  - **Time in gaps over 1 h and 6 h** (`gap_over_share`, as
-    `[threshold_s, share]` pairs for 3 600 and 21 600 s): the summed length
-    of the gaps longer than the threshold, divided by N · T.
+  - **Time in gaps over 1 h and 6 h** (`gap_over_1h_share`,
+    `gap_over_6h_share`): the summed length of the gaps longer than 3 600 s
+    (21 600 s), divided by N · T.
 
   Adding a pass never makes any of these worse, so one more sensor can only
   lower or keep them. They are 0 for a class with no objects or an empty
@@ -288,8 +288,11 @@ denominator; their passes before rejection count.
 - **Sensor use:** per sensor, the number of passes and the busy time (the
   union of its passes) with its share of the period.
 
-In `metrics.json` shares are fractions (0.98) and durations are seconds;
-the reports show percentages and durations such as `1 h 25 min 43 s`.
+In `metrics.json` shares are fractions (0.98) and durations are seconds.
+The reports show percentages, durations down to the smallest non-zero unit
+(`1 h 25 min 43 s`, `2 h`, `1 d`), counts grouped in threes with a narrow
+no-break space (`2 063`) and the minus sign `−`. All objects (`all`) come
+first, then the orbit classes, whose codes a glossary line spells out.
 
 ## Reports and comparisons
 
@@ -316,14 +319,34 @@ its reports would no longer match its `metrics.json`.
 The comparison has one row per metric: for all objects and for each orbit
 class in either run the seen share, the fewer-than-two share, the visible
 time share, the mean wait, the median and 95th percentile of the max gap
-and the time in gaps over 1 h and over 6 h (`gap_over_1h_share`,
-`gap_over_6h_share`), then the pass count of each sensor in either run.
-Each row holds A, B, the difference B − A (`delta`) and the relative
-difference 100 · (B − A) / A in percent (`delta_pct`). In
-`comparison.json` a class or sensor missing from one run is `null` on that
-side, and so are `delta` and `delta_pct`; `delta_pct` is also `null` when A
-is 0. The reports show `null` as `—` and give differences of shares in
-percentage points (pp). The paired gap-count histograms follow the tables.
+and the time in gaps over 1 h and over 6 h, then the pass count of each
+sensor in either run. In `comparison.json` each row names its `scope`
+(`"all"`, `{"class": "LEO"}` or `{"sensor": "<id>"}`) and its `metric` (the
+field name in `metrics.json`, such as `mean_wait_s`, or `passes`) and holds
+A, B, the difference B − A (`delta`) and the relative difference
+100 · (B − A) / A in percent (`delta_pct`). A class or sensor missing from
+one run is `null` on that side, and so are `delta` and `delta_pct`;
+`delta_pct` is also `null` when A is 0 and for shares, whose difference is
+already in percentage points.
+
+The report opens with a headline for all objects: the mean wait, the time
+in gaps over 1 h and the seen share, each in A and B with the difference
+and the word better, worse or no change (lower is better for waits, gaps
+and the fewer-than-two share, higher for the seen and visible shares; a
+difference that rounds to zero at the shown precision is no change). The
+full tables mark every row the same way; pass counts are neither better
+nor worse. `argus report --compare` prints the headline to standard output
+after the output directory, one line per metric:
+
+```text
+comparison written to runs/baseline/compare-plus-australia
+Mean wait (all objects): A 1 h 12 min 51 s, B 1 h 10 min 37 s, Δ −2 min 13 s, better
+Time in gaps > 1 h (all objects): A 62.8 %, B 52.4 %, Δ −10.4 pp, better
+Seen (all objects): A 98.0 %, B 98.0 %, Δ 0.0 pp, no change
+```
+
+The reports show `null` as `—`. The paired gap-count histograms, labelled
+with the run names (`A baseline`, `B plus-australia`), follow the tables.
 
 Before comparing, `argus report` warns on standard error, and at the top of
 both reports, when the runs used different catalogs (by SHA-256), start

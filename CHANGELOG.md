@@ -68,7 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `timings.json`.
 - `argus report`: rebuilds a run's metrics and reports from its files;
   `argus report --compare` compares two runs into `comparison.json` and a
-  report, marks a class or sensor missing from one run as `null` (`—`),
+  report that opens with a headline (mean wait, time in gaps over 1 h, seen
+  share; better, worse or no change), prints that headline, marks a class
+  or sensor missing from one run as `null` (`—`),
   and warns when their catalogs, periods, engine settings, truth models,
   population filters, data files or Argus versions differ.
 - Coverage metrics per ESA orbit class (`argus-metrics`): seen share,

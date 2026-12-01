@@ -69,10 +69,8 @@ fn not_worse(before: &ClassMetrics, after: &ClassMetrics) -> Result<(), TestCase
     prop_assert!(after.mean_wait_s <= before.mean_wait_s);
     prop_assert!(after.max_gap_median_s <= before.max_gap_median_s);
     prop_assert!(after.max_gap_p95_s <= before.max_gap_p95_s);
-    for (b, a) in before.gap_over_share.iter().zip(&after.gap_over_share) {
-        prop_assert_eq!(a.0.to_bits(), b.0.to_bits());
-        prop_assert!(a.1 <= b.1);
-    }
+    prop_assert!(after.gap_over_1h_share <= before.gap_over_1h_share);
+    prop_assert!(after.gap_over_6h_share <= before.gap_over_6h_share);
     Ok(())
 }
 

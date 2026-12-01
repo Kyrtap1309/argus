@@ -43,9 +43,9 @@ A run directory holds:
   `run.json` back checks the scenario against its stored SHA-256.
 - `argus report RUN_DIR` recomputes `metrics.json`, `report.md` and
   `report.html` from the Parquet files. `argus report A --compare B` writes
-  `comparison.json` (one row per metric: the value in A and in B, `null`
-  where a run lacks the class or sensor, the difference and the relative
-  difference), `report.md` and `report.html` into `A/compare-<name of B>`
+  `comparison.json` (one row per scope and metric: the value in A and in
+  B, `null` where a run lacks the class or sensor, the difference and the
+  relative difference), `report.md` and `report.html` into `A/compare-<name of B>`
   by default, or `--out DIR`; a run directory is refused as the output.
 
 ## Consequences

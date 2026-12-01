@@ -7,7 +7,7 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
-use argus_metrics::{ClassMetrics, Metrics, compare, compute};
+use argus_metrics::{Better, Kind, Metric, Metrics, Scope, compare, compute};
 
 const DAY_S: f64 = 86_400.0;
 
@@ -172,16 +172,6 @@ fn one_merged_interval_counts_as_fewer_than_two() {
     assert!(m.all.gap_lengths.is_none());
 }
 
-fn over(m: &ClassMetrics, threshold_s: f64) -> f64 {
-    m.gap_over_share
-        .iter()
-        .find(|&&(t, _)| (t - threshold_s).abs() < f64::EPSILON)
-        .map_or_else(
-            || panic!("threshold {threshold_s} not reported"),
-            |&(_, s)| s,
-        )
-}
-
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * b.abs().max(1.0)
 }
@@ -203,8 +193,8 @@ fn one_pass_mid_run() {
     assert!(close(c.max_gap_median_s, 500.0));
     assert!(close(c.max_gap_p95_s, 500.0));
     assert_eq!(
-        c.gap_over_share,
-        [(3_600.0, 0.0), (21_600.0, 0.0)],
+        (c.gap_over_1h_share, c.gap_over_6h_share),
+        (0.0, 0.0),
         "no gap is over 1 h"
     );
     assert!(c.gap_lengths.is_none(), "edge gaps are not interior");
@@ -222,8 +212,8 @@ fn no_pass_waits_half_the_period() {
     assert!(close(c.mean_wait_s, DAY_S / 2.0));
     assert!(close(c.max_gap_median_s, DAY_S));
     assert!(close(c.max_gap_p95_s, DAY_S));
-    assert!(close(over(&c, 3_600.0), 1.0));
-    assert!(close(over(&c, 21_600.0), 1.0));
+    assert!(close(c.gap_over_1h_share, 1.0));
+    assert!(close(c.gap_over_6h_share, 1.0));
 }
 
 #[test]
@@ -277,10 +267,10 @@ fn long_gap_share_and_max_gap_percentiles() {
     let g2 = 7.0 * h - 10.0;
     let (g3a, g3b) = (2.0 * h, DAY_S - 2.0 * h - 10.0);
     assert!(close(
-        over(all, 3_600.0),
+        all.gap_over_1h_share,
         (DAY_S + g2 + g3a + g3b) / exposure
     ));
-    assert!(close(over(all, 21_600.0), (DAY_S + g2 + g3b) / exposure));
+    assert!(close(all.gap_over_6h_share, (DAY_S + g2 + g3b) / exposure));
     assert!(close(
         all.mean_wait_s,
         (DAY_S * DAY_S + g2 * g2 + g3a * g3a + g3b * g3b) / (2.0 * exposure)
@@ -364,7 +354,8 @@ fn empty_run_has_no_nan() {
     assert!(m.all.mean_wait_s.abs() < f64::EPSILON);
     assert!(m.all.max_gap_median_s.abs() < f64::EPSILON);
     assert!(m.all.max_gap_p95_s.abs() < f64::EPSILON);
-    assert!(m.all.gap_over_share.iter().all(|&(_, s)| s == 0.0));
+    assert!(m.all.gap_over_1h_share.abs() < f64::EPSILON);
+    assert!(m.all.gap_over_6h_share.abs() < f64::EPSILON);
     assert!(m.by_class.is_empty());
     assert!(m.period_s.is_finite());
     let json = serde_json::to_string(&m).expect("serialize");
@@ -402,10 +393,25 @@ fn compare_rows_are_ordered_and_mark_absent_values() {
         vec![pass(1, 0, 0.0, 10.0), pass(4, 1, 0.0, 10.0)],
     ));
     let c = compare(&a, &b);
-    let names: Vec<&str> = c.rows.iter().map(|r| r.metric.as_str()).collect();
+    let keys: Vec<(Scope, Metric)> = c.rows.iter().map(|r| (r.scope.clone(), r.metric)).collect();
     let mut expected = Vec::new();
-    for scope in ["all", "GEO", "LEO", "MEO"] {
-        for m in [
+    for scope in [
+        Scope::All,
+        Scope::Class("GEO".into()),
+        Scope::Class("LEO".into()),
+        Scope::Class("MEO".into()),
+    ] {
+        for m in Metric::CLASS {
+            expected.push((scope.clone(), m));
+        }
+    }
+    for s in ["A", "B", "Z"] {
+        expected.push((Scope::Sensor(s.into()), Metric::Passes));
+    }
+    assert_eq!(keys, expected);
+    assert_eq!(
+        Metric::CLASS.map(Metric::name),
+        [
             "seen_share",
             "fewer_than_two_share",
             "visible_time_share",
@@ -414,52 +420,67 @@ fn compare_rows_are_ordered_and_mark_absent_values() {
             "max_gap_p95_s",
             "gap_over_1h_share",
             "gap_over_6h_share",
-        ] {
-            expected.push(format!("{scope}.{m}"));
-        }
-    }
-    for s in ["A", "B", "Z"] {
-        expected.push(format!("sensor.{s}.passes"));
-    }
-    assert_eq!(names, expected);
+        ]
+    );
 
-    let row = |name: &str| c.rows.iter().find(|r| r.metric == name).expect(name);
+    let class = |code: &str, m: Metric| {
+        c.row(&Scope::Class(code.into()), m)
+            .unwrap_or_else(|| panic!("{code} {m}"))
+    };
+    let sensor = |id: &str| {
+        c.row(&Scope::Sensor(id.into()), Metric::Passes)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
     // GEO present in a only: no value on the b side, so no difference.
-    let geo = row("GEO.seen_share");
+    let geo = class("GEO", Metric::SeenShare);
     assert_eq!(geo.a, Some(1.0));
     assert_eq!(geo.b, None);
     assert_eq!(geo.delta, None);
     assert_eq!(geo.delta_pct, None);
     // MEO present in b only.
-    let meo = row("MEO.mean_wait_s");
+    let meo = class("MEO", Metric::MeanWait);
     assert_eq!(meo.a, None);
     assert!(meo.b.is_some());
     assert_eq!(meo.delta, None);
     // LEO in both: run a's object 2 is never seen, run b has no object 2.
-    let leo = row("LEO.seen_share");
+    let leo = class("LEO", Metric::SeenShare);
     assert_eq!(leo.a, Some(0.5));
     assert_eq!(leo.b, Some(1.0));
     assert_eq!(leo.delta, Some(0.5));
-    assert_eq!(leo.delta_pct, Some(100.0));
-    // A value of 0 in a: a difference, but no percentage.
-    let few = row("all.gap_over_6h_share");
+    // A share has a difference in points but no relative one.
+    assert_eq!(leo.delta_pct, None);
+    // LEO mean wait: in a, object 1 has gaps of 90 s, 290 s and
+    // DAY_S − 410 s and object 2 one of DAY_S; in b, object 1 has one of
+    // DAY_S − 10 s.
+    let wait = class("LEO", Metric::MeanWait);
+    let wait_a =
+        (90f64.powi(2) + 290f64.powi(2) + (DAY_S - 410.0).powi(2) + DAY_S.powi(2)) / (4.0 * DAY_S);
+    let wait_b = (DAY_S - 10.0).powi(2) / (2.0 * DAY_S);
+    assert!(close(wait.a.expect("a"), wait_a));
+    assert!(close(wait.b.expect("b"), wait_b));
+    assert!(close(wait.delta.expect("delta"), wait_b - wait_a));
+    assert!(close(
+        wait.delta_pct.expect("pct"),
+        100.0 * (wait_b - wait_a) / wait_a
+    ));
+    let few = c.row(&Scope::All, Metric::GapOver6h).expect("row");
     assert!(few.a.is_some() && few.b.is_some() && few.delta.is_some());
     // Sensor missing on a side has no pass count there.
-    let z = row("sensor.Z.passes");
+    let z = sensor("Z");
     assert_eq!(z.a, None);
     assert_eq!(z.b, Some(1.0));
     assert_eq!(z.delta, None);
     assert_eq!(z.delta_pct, None);
-    let sa = row("sensor.A.passes");
+    let sa = sensor("A");
     assert_eq!(sa.a, Some(2.0));
     assert_eq!(sa.b, Some(1.0));
     assert_eq!(sa.delta, Some(-1.0));
     assert_eq!(sa.delta_pct, Some(-50.0));
-    let sb = row("sensor.B.passes");
+    let sb = sensor("B");
     assert_eq!((sb.a, sb.b), (Some(2.0), None));
     for r in &c.rows {
         for v in [r.a, r.b, r.delta, r.delta_pct].into_iter().flatten() {
-            assert!(v.is_finite(), "{}", r.metric);
+            assert!(v.is_finite(), "{:?} {}", r.scope, r.metric);
         }
         assert_eq!(r.delta.is_some(), r.a.is_some() && r.b.is_some());
     }
@@ -468,10 +489,38 @@ fn compare_rows_are_ordered_and_mark_absent_values() {
         .as_array()
         .expect("rows")
         .iter()
-        .find(|r| r["metric"] == "sensor.Z.passes")
+        .find(|r| r["scope"]["sensor"] == "Z")
         .expect("row");
+    assert_eq!(z["metric"], "passes");
     assert!(z["a"].is_null() && z["delta"].is_null() && z["delta_pct"].is_null());
     assert_eq!(z["b"], 1.0);
+}
+
+#[test]
+fn compare_rows_serialize_scope_and_metric_by_name() {
+    let c = compare(&sample(), &sample());
+    let json = serde_json::to_value(&c).expect("serialize");
+    let rows = json["rows"].as_array().expect("rows");
+    assert_eq!(rows[0]["scope"], "all");
+    assert_eq!(rows[0]["metric"], "seen_share");
+    assert_eq!(rows[8]["scope"]["class"], "GEO");
+    assert_eq!(rows[8]["metric"], "seen_share");
+    let last = rows.last().expect("a sensor row");
+    assert_eq!(last["scope"]["sensor"], "B");
+    assert_eq!(last["metric"], "passes");
+}
+
+#[test]
+fn metrics_know_their_kind_and_direction() {
+    assert_eq!(Metric::SeenShare.kind(), Kind::Share);
+    assert_eq!(Metric::MeanWait.kind(), Kind::Duration);
+    assert_eq!(Metric::Passes.kind(), Kind::Count);
+    assert_eq!(Metric::SeenShare.better(), Some(Better::Higher));
+    assert_eq!(Metric::VisibleTimeShare.better(), Some(Better::Higher));
+    assert_eq!(Metric::MeanWait.better(), Some(Better::Lower));
+    assert_eq!(Metric::GapOver1h.better(), Some(Better::Lower));
+    assert_eq!(Metric::FewerThanTwoShare.better(), Some(Better::Lower));
+    assert_eq!(Metric::Passes.better(), None);
 }
 
 #[test]
@@ -489,16 +538,16 @@ fn compare_with_zero_has_no_percentage() {
         vec![pass(1, 0, 0.0, 10.0)],
     ));
     let c = compare(&a, &b);
-    let seen = c
-        .rows
-        .iter()
-        .find(|r| r.metric == "all.seen_share")
+    let wait = c.row(&Scope::All, Metric::MeanWait).expect("row");
+    assert_eq!(wait.a, Some(DAY_S / 2.0));
+    let passes = c
+        .row(&Scope::Sensor("A".into()), Metric::Passes)
         .expect("row");
     assert_eq!(
-        (seen.a, seen.b, seen.delta),
+        (passes.a, passes.b, passes.delta),
         (Some(0.0), Some(1.0), Some(1.0))
     );
-    assert_eq!(seen.delta_pct, None);
+    assert_eq!(passes.delta_pct, None);
 }
 
 #[test]

@@ -11,10 +11,17 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
-use argus_io::report::{Report, render, render_compare, write_compare_report, write_report};
+use argus_io::report::{
+    Report, headline, render, render_compare, write_compare_report, write_report,
+};
 use argus_io::run::{RunInfo, Timings, write_run};
 use argus_io::scenario::{self, Scenario, TruthModel};
 use argus_metrics::{Metrics, compare, compute};
+
+/// The comparison report of `a` with `b`, comparing their metrics first.
+fn compare_report(a: (&RunInfo, &Metrics), b: (&RunInfo, &Metrics)) -> Report {
+    render_compare(a, b, &compare(a.1, b.1))
+}
 
 fn scenario() -> Scenario {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scenario/minimal.toml");
@@ -117,7 +124,8 @@ fn report_shows_header_and_human_values() {
         assert!(text.contains("0.1.0"));
         // LEO: gaps of 3200 s and 5000 s between passes, then 120 300 s
         // to the end; seen share 2 of 3 objects.
-        assert!(text.contains("1 d 09 h 25 min 00 s"), "max gap missing");
+        assert!(text.contains("1 d 09 h 25 min"), "max gap missing");
+        assert!(!text.contains("1 d 09 h 25 min 00 s"), "zero seconds shown");
         assert!(
             text.contains("1 h 23 min 20 s"),
             "longest gap between passes missing"
@@ -138,7 +146,7 @@ fn html_is_self_contained() {
     assert!(html.contains("role=\"img\""));
     assert!(html.contains("<html lang=\"en\">"));
     assert!(html.contains("prefers-color-scheme"));
-    let compare = render_compare((&info(), &metrics()), (&info(), &metrics()));
+    let compare = compare_report((&info(), &metrics()), (&info(), &metrics()));
     assert!(!compare.html.contains("http"));
     assert!(!compare.html.contains("<script"));
     assert!(compare.html.contains("<svg"));
@@ -150,7 +158,7 @@ fn user_strings_are_escaped() {
     info.scenario.name = "<b>x</b> | y".to_owned();
     for report in [
         render(&info, &metrics()),
-        render_compare((&info, &metrics()), (&info, &metrics())),
+        compare_report((&info, &metrics()), (&info, &metrics())),
     ] {
         assert!(!report.markdown.contains("<b>"), "raw tag in md");
         assert!(report.markdown.contains(r"\<b\>x\</b\> \| y"));
@@ -167,7 +175,7 @@ fn compare_warns_on_mismatched_inputs() {
     b.catalog_sha256 = "cd".repeat(32);
     b.scenario.duration = Seconds(24.0 * 3600.0);
     let m = metrics();
-    let report = render_compare((&a, &m), (&b, &m));
+    let report = compare_report((&a, &m), (&b, &m));
     assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
     for warning in &report.warnings {
         // Markdown escapes `_`; the text is otherwise verbatim.
@@ -180,7 +188,7 @@ fn compare_warns_on_mismatched_inputs() {
     }
     assert!(report.markdown.contains(r"celestrak\_active.json"));
     assert!(report.html.contains("celestrak_active.json"));
-    let same = render_compare((&a, &m), (&a, &m));
+    let same = compare_report((&a, &m), (&a, &m));
     assert!(same.warnings.is_empty(), "{:?}", same.warnings);
 }
 
@@ -189,16 +197,17 @@ fn compare_shows_a_dash_for_a_class_missing_from_one_run() {
     let a = metrics();
     let mut b = metrics();
     b.by_class.remove("HEO");
-    let report = render_compare((&info(), &a), (&info(), &b));
+    let report = compare_report((&info(), &a), (&info(), &b));
     // HEO in A: one object, never seen.
     assert!(
-        report.markdown.contains("| Seen | 0.0 % | — | — | — |"),
+        report.markdown.contains("| Seen | 0.0 % | — | — | — | — |"),
         "{}",
         report.markdown
     );
     assert!(report.html.contains(
         "<th scope=\"row\">Seen</th><td class=\"num\">0.0 %</td>\
-         <td class=\"num\">—</td><td class=\"num\">—</td><td class=\"num\">—</td>"
+         <td class=\"num\">—</td><td class=\"num\">—</td><td class=\"num\">—</td>\
+         <td class=\"num\">—</td>"
     ));
 }
 
@@ -209,25 +218,115 @@ fn compare_warns_on_start_and_engine_differences() {
     b.scenario.start = b.scenario.start + 60.0;
     b.scenario.engine.step_leo = Seconds(40.0);
     let m = metrics();
-    let report = render_compare((&a, &m), (&b, &m));
+    let report = compare_report((&a, &m), (&b, &m));
     assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
     assert!(report.warnings[0].starts_with("The start times differ"));
     assert!(report.warnings[1].starts_with("The engine settings differ"));
 }
 
-#[test]
-fn compare_shows_deltas() {
-    let a = metrics();
+/// Run A of `data()` and run B without its last pass (LEO at 9 000 s).
+///
+/// All objects, period T = 129 600 s, three objects. Gaps in A: LEO 3 200,
+/// 5 000 and 120 300 s; MEO 600 and 128 500 s; HEO 129 600 s. In B the LEO
+/// gaps are 3 200 and 125 600 s. Mean wait Σ g² / (6 T): A 61 491.9 s
+/// (17 h 04 min 52 s), B 63 135.8 s (17 h 32 min 16 s), Δ +1 643.9 s
+/// (+27 min 24 s, +2.7 %). Time in gaps over 1 h, Σ g / (3 T): A 98.61 %,
+/// B 98.69 %, Δ +0.08 pp, shown +0.1 pp. Seen 2 of 3 in both.
+fn fewer_passes() -> (Metrics, Metrics) {
     let mut short = data();
     short.passes.pop();
-    let b = compute(&short);
-    let report = render_compare((&info(), &a), (&info(), &b));
-    for text in [&report.markdown, &report.html] {
-        assert!(text.contains("Δ %"));
-        // all.seen_share: 2/3 -> 1/3 or the like; some delta in points.
-        assert!(text.contains(" pp"));
-        assert!(!text.contains("NaN"));
+    (metrics(), compute(&short))
+}
+
+#[test]
+fn compare_shows_deltas_and_verdicts() {
+    let (a, b) = fewer_passes();
+    let report = compare_report((&info(), &a), (&info(), &b));
+    let md = &report.markdown;
+    // The headline comes before the inputs, without a Δ % column.
+    let headline = md.find("## Headline").expect("headline");
+    assert!(headline < md.find("## Inputs").expect("inputs"));
+    for row in [
+        "| Mean wait | 17 h 04 min 52 s | 17 h 32 min 16 s | +27 min 24 s | worse |",
+        "| Time in gaps \\> 1 h | 98.6 % | 98.7 % | +0.1 pp | worse |",
+        "| Seen | 66.7 % | 66.7 % | 0.0 pp | no change |",
+    ] {
+        assert!(md.contains(row), "{row} not in {md}");
     }
+    // The full table adds Δ %, but none for a share.
+    assert!(
+        md.contains(
+            "| Mean wait | 17 h 04 min 52 s | 17 h 32 min 16 s | +27 min 24 s | +2.7 % | worse |"
+        ),
+        "{md}"
+    );
+    assert!(
+        md.contains("| Seen | 66.7 % | 66.7 % | 0.0 pp | — | no change |"),
+        "{md}"
+    );
+    assert!(report.html.contains(
+        "<th scope=\"row\">Mean wait</th><td class=\"num\">17 h 04 min 52 s</td>\
+         <td class=\"num\">17 h 32 min 16 s</td><td class=\"num\">+27 min 24 s</td>\
+         <td class=\"num worse\">worse</td>"
+    ));
+    // The other way round it is better, with a minus sign.
+    let back = compare_report((&info(), &b), (&info(), &a));
+    assert!(
+        back.markdown.contains(
+            "| Mean wait | 17 h 32 min 16 s | 17 h 04 min 52 s | \u{2212}27 min 24 s | better |"
+        ),
+        "{}",
+        back.markdown
+    );
+    assert!(back.html.contains("<td class=\"num better\">better</td>"));
+    for text in [&report.markdown, &report.html] {
+        assert!(!text.contains("NaN"));
+        assert!(!text.contains("-27"), "hyphen used as a minus");
+    }
+}
+
+#[test]
+fn headline_lines_for_the_terminal() {
+    let (a, b) = fewer_passes();
+    assert_eq!(
+        headline(&compare(&a, &b)),
+        [
+            "Mean wait (all objects): A 17 h 04 min 52 s, B 17 h 32 min 16 s, \
+             Δ +27 min 24 s, worse",
+            "Time in gaps > 1 h (all objects): A 98.6 %, B 98.7 %, Δ +0.1 pp, worse",
+            "Seen (all objects): A 66.7 %, B 66.7 %, Δ 0.0 pp, no change",
+        ]
+    );
+}
+
+#[test]
+fn compare_names_the_runs_and_puts_all_first() {
+    let (a, b) = fewer_passes();
+    let mut info_b = info();
+    info_b.scenario.name = "plus".to_owned();
+    let report = compare_report((&info(), &a), (&info_b, &b));
+    for text in [&report.markdown, &report.html] {
+        assert!(text.contains("A minimal"), "run A not named");
+        assert!(text.contains("B plus"), "run B not named");
+        assert!(
+            text.contains("HEO highly eccentric Earth orbit"),
+            "no glossary"
+        );
+    }
+    let md = &report.markdown;
+    let all = md.find("### all").expect("all");
+    assert!(all < md.find("### HEO").expect("HEO"));
+    let run = render(&info(), &a).markdown;
+    assert!(run.find("| all |") < run.find("| HEO |"), "{run}");
+    assert!(
+        run.contains("LEO low Earth orbit, MEO medium Earth orbit"),
+        "{run}"
+    );
+    // Bin labels are durations with units.
+    assert!(
+        run.contains("| 1 h |") && run.contains("| ≥ 1 d |"),
+        "{run}"
+    );
 }
 
 #[test]
@@ -237,8 +336,8 @@ fn report_is_deterministic() {
     let mut b = info();
     b.catalog_sha256 = "cd".repeat(32);
     assert_eq!(
-        render_compare((&info(), &m), (&b, &m)),
-        render_compare((&info(), &m), (&b, &m))
+        compare_report((&info(), &m), (&b, &m)),
+        compare_report((&info(), &m), (&b, &m))
     );
 }
 
@@ -278,7 +377,7 @@ fn write_compare_report_writes_comparison_not_metrics() {
     let m = metrics();
     let mut b = info();
     b.catalog_sha256 = "cd".repeat(32);
-    let report = render_compare((&info(), &m), (&b, &m));
+    let report = compare_report((&info(), &m), (&b, &m));
     let comparison = compare(&m, &m);
     fs::write(dir.path().join("report.md"), "old").unwrap();
     write_compare_report(dir.path(), &comparison, &report).unwrap();
@@ -337,23 +436,25 @@ fn compare_shows_null_and_a_dash_for_a_sensor_missing_from_one_run() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["metric"] == "sensor.second.passes")
+        .find(|r| r["scope"]["sensor"] == "second")
         .unwrap();
+    assert_eq!(row["metric"], "passes");
     assert!(row["a"].is_null(), "{row}");
     assert_eq!(row["b"], 0.0);
     assert!(
         row["delta"].is_null() && row["delta_pct"].is_null(),
         "{row}"
     );
-    let report = render_compare((&info(), &a), (&info(), &b));
+    let report = compare_report((&info(), &a), (&info(), &b));
     assert!(
-        report.markdown.contains("| second | — | 0 | — | — |"),
+        report.markdown.contains("| second | — | 0 | — | — | — |"),
         "{}",
         report.markdown
     );
     assert!(report.html.contains(
         "<th scope=\"row\">second</th><td class=\"num\">—</td>\
-         <td class=\"num\">0</td><td class=\"num\">—</td><td class=\"num\">—</td>"
+         <td class=\"num\">0</td><td class=\"num\">—</td><td class=\"num\">—</td>\
+         <td class=\"num\">—</td>"
     ));
 }
 
@@ -385,7 +486,7 @@ fn compare_warns_on_truth_population_data_and_version() {
     for (expected, change) in cases {
         let mut b = a.clone();
         change(&mut b);
-        let report = render_compare((&a, &m), (&b, &m));
+        let report = compare_report((&a, &m), (&b, &m));
         assert_eq!(
             report.warnings.len(),
             1,
@@ -402,7 +503,7 @@ fn compare_warns_on_truth_population_data_and_version() {
     let mut b = a.clone();
     b.scenario.population.limit = Some(10);
     b.scenario.population.classes = Some(vec![OrbitClass::Leo, OrbitClass::Geo]);
-    let report = render_compare((&a, &m), (&b, &m));
+    let report = compare_report((&a, &m), (&b, &m));
     assert!(
         report.warnings[0]
             .contains("A simulates every object, B simulates classes LEO, GEO; at most 10 objects"),

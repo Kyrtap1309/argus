@@ -125,6 +125,27 @@ impl OrbitClass {
             OrbitClass::Eso => "ESO",
         }
     }
+
+    /// The class name in words, lower case, such as `"low Earth orbit"`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            OrbitClass::Geo => "geostationary orbit",
+            OrbitClass::Igo => "inclined geosynchronous orbit",
+            OrbitClass::Ego => "extended geostationary orbit",
+            OrbitClass::Nso => "navigation satellites orbit",
+            OrbitClass::Gto => "GEO transfer orbit",
+            OrbitClass::Meo => "medium Earth orbit",
+            OrbitClass::Gho => "GEO-superGEO crossing orbit",
+            OrbitClass::Leo => "low Earth orbit",
+            OrbitClass::Hao => "high-altitude Earth orbit",
+            OrbitClass::Mgo => "MEO-GEO crossing orbit",
+            OrbitClass::Heo => "highly eccentric Earth orbit",
+            OrbitClass::Lmo => "LEO-MEO crossing orbit",
+            OrbitClass::Ufo => "undefined orbit",
+            OrbitClass::Eso => "escape orbit",
+        }
+    }
 }
 
 impl fmt::Display for OrbitClass {

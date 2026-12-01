@@ -31,8 +31,8 @@ pub(crate) struct ReportArgs {
 /// Without `--compare`, rewrites the run's `metrics.json`, `report.md` and
 /// `report.html`. With it, writes `comparison.json`, `report.md` and
 /// `report.html` into the output directory, replacing those three files
-/// if they exist (they are regenerable), and prints the warnings about
-/// differing inputs to stderr. An output directory that is itself a run
+/// if they exist (they are regenerable), prints the headline differences
+/// to stdout and the warnings about differing inputs to stderr. An output directory that is itself a run
 /// directory (has `run.json`) is refused.
 ///
 /// # Errors
@@ -63,12 +63,16 @@ pub(crate) fn run(args: &ReportArgs) -> Result<ExitCode, CliError> {
     let (info_b, data_b) = argus_io::run::read_run(other)?;
     let metrics_b = argus_metrics::compute(&data_b);
     let comparison = argus_metrics::compare(&metrics_a, &metrics_b);
-    let report = argus_io::report::render_compare((&info_a, &metrics_a), (&info_b, &metrics_b));
+    let report =
+        argus_io::report::render_compare((&info_a, &metrics_a), (&info_b, &metrics_b), &comparison);
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
     }
     argus_io::report::write_compare_report(&out_dir, &comparison, &report)?;
     out.line(format_args!("comparison written to {}", out_dir.display()))?;
+    for line in argus_io::report::headline(&comparison) {
+        out.line(format_args!("{line}"))?;
+    }
     out.flush()?;
     Ok(ExitCode::SUCCESS)
 }

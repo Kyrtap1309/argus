@@ -21,7 +21,7 @@ use argus_core::Epoch;
 use argus_core::run::RunData;
 use serde::Serialize;
 
-pub use compare::{CompareRow, Comparison, compare};
+pub use compare::{Better, CompareRow, Comparison, Kind, Metric, Scope, compare};
 pub use coverage::ClassMetrics;
 pub use gaps::GapLengths;
 pub use sensors::SensorMetrics;

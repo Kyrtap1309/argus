@@ -464,7 +464,7 @@ fn compare_runs_end_to_end() {
     run_ok(&data, &scenario, &plus, &[]);
 
     let out = dir.path().join("comparison");
-    argus()
+    let assert = argus()
         .arg("report")
         .arg(baseline)
         .arg("--compare")
@@ -474,6 +474,21 @@ fn compare_runs_end_to_end() {
         .assert()
         .success()
         .stderr(contains("warning").not());
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).expect("utf-8 stdout");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    assert!(lines[0].starts_with("comparison written to "), "{stdout}");
+    for (line, label) in lines[1..]
+        .iter()
+        .zip(["Mean wait", "Time in gaps > 1 h", "Seen"])
+    {
+        assert!(
+            line.starts_with(&format!("{label} (all objects): A ")),
+            "{stdout}"
+        );
+    }
+    // One more radar can only shorten the wait.
+    assert!(lines[1].ends_with(", better"), "{stdout}");
     let markdown = fs::read_to_string(out.join("report.md")).expect("report.md");
     assert!(markdown.contains("exmouth-radar"), "{markdown}");
     assert!(out.join("report.html").exists());
@@ -493,9 +508,14 @@ fn compare_runs_end_to_end() {
         assert!(p.mean_wait_s <= b.mean_wait_s, "{scope} mean wait");
         assert!(p.max_gap_median_s <= b.max_gap_median_s, "{scope} max gap");
         assert!(p.max_gap_p95_s <= b.max_gap_p95_s, "{scope} max gap p95");
-        for ((t, x), (_, y)) in b.gap_over_share.iter().zip(&p.gap_over_share) {
-            assert!(y <= x, "{scope} time in gaps over {t} s");
-        }
+        assert!(
+            p.gap_over_1h_share <= b.gap_over_1h_share,
+            "{scope} gaps > 1 h"
+        );
+        assert!(
+            p.gap_over_6h_share <= b.gap_over_6h_share,
+            "{scope} gaps > 6 h"
+        );
     }
     assert!(
         more.all.mean_wait_s < base.all.mean_wait_s,

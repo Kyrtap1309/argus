@@ -42,11 +42,11 @@ pub struct ClassMetrics {
     /// The nearest-rank 95th percentile over objects of each object's
     /// longest gap, in seconds (0 when there are no objects).
     pub max_gap_p95_s: f64,
-    /// The time spent in long gaps, as `(threshold_s, share)` for the
-    /// thresholds 3 600 s and 21 600 s: the summed length of the gaps
-    /// longer than the threshold divided by `objects · period` (0 when
-    /// that is 0).
-    pub gap_over_share: Vec<(f64, f64)>,
+    /// The time spent in gaps longer than 1 h: their summed length divided
+    /// by `objects · period` (0 when that is 0).
+    pub gap_over_1h_share: f64,
+    /// The same for gaps longer than 6 h.
+    pub gap_over_6h_share: f64,
     /// The gap count by length: the interior gaps between merged passes,
     /// pooled over the objects; `None` when there are none.
     pub gap_lengths: Option<GapLengths>,
@@ -96,6 +96,7 @@ impl Tally {
         let count = |c: usize| i128::try_from(c).unwrap_or(i128::MAX);
         let exposure = n.saturating_mul(period.length());
         self.max_gaps.sort_unstable();
+        let [gap_over_1h_share, gap_over_6h_share] = self.long_gaps.map(|sum| share(sum, exposure));
         ClassMetrics {
             objects: self.objects,
             seen: self.seen,
@@ -107,11 +108,8 @@ impl Tally {
             mean_wait_s: share(self.squared_gaps, exposure.saturating_mul(2)) / 1e9,
             max_gap_median_s: seconds(nearest_rank(&self.max_gaps, 50)),
             max_gap_p95_s: seconds(nearest_rank(&self.max_gaps, 95)),
-            gap_over_share: LONG_GAP_S
-                .iter()
-                .zip(self.long_gaps)
-                .map(|(&t, sum)| (seconds(t * NS_PER_S), share(sum, exposure)))
-                .collect(),
+            gap_over_1h_share,
+            gap_over_6h_share,
             gap_lengths: gaps::lengths(&self.interior),
         }
     }

@@ -11,7 +11,11 @@ use crate::{Period, seconds};
 const BIN_EDGES_S: [i128; 10] = [0, 60, 300, 900, 1_800, 3_600, 7_200, 14_400, 28_800, 86_400];
 
 /// The gap lengths, in seconds, above which the time spent in gaps is
-/// reported (1 h and 6 h).
+/// reported (1 h and 6 h), in the order of
+/// [`ClassMetrics::gap_over_1h_share`] and [`ClassMetrics::gap_over_6h_share`].
+///
+/// [`ClassMetrics::gap_over_1h_share`]: crate::ClassMetrics::gap_over_1h_share
+/// [`ClassMetrics::gap_over_6h_share`]: crate::ClassMetrics::gap_over_6h_share
 pub(crate) const LONG_GAP_S: [i128; 2] = [3_600, 21_600];
 
 pub(crate) const NS_PER_S: i128 = 1_000_000_000;

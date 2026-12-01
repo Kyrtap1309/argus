@@ -3,17 +3,19 @@
 
 use std::fmt::Write as _;
 
-use super::{Block, Doc, Table, svg};
+use super::{Block, Doc, Table, Verdict, svg};
 
 /// The page style. Colours are tokens, redefined for a dark colour scheme.
 /// Text clears 4.5:1 and bars and axes 3:1 against the page in both
-/// schemes (WCAG 1.4.3, 1.4.11). Charts keep a minimum width and scroll
+/// schemes (WCAG 1.4.3, 1.4.11); the better and worse colours only repeat
+/// what the cell says in words. Charts keep a minimum width and scroll
 /// sideways on narrow screens, so their labels stay at least ~10 px.
 const STYLE: &str = "\
 :root{color-scheme:light dark;--bg:#ffffff;--ink:#191919;--ink2:#595959;--rule:#e2e2e2;--axis:#8f8f8f;\
---s1:#257de0;--s2:#c85a1e;--warn-bg:#fff4d6;--warn-edge:#a86400;}
+--s1:#257de0;--s2:#c85a1e;--warn-bg:#fff4d6;--warn-edge:#a86400;--good:#1a7f37;--bad:#c4302b;}
 @media (prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--ink2:#a8a8a8;\
---rule:#333333;--axis:#6f6f6f;--s1:#338ced;--s2:#e76624;--warn-bg:#3a2c05;--warn-edge:#fbb315;}}
+--rule:#333333;--axis:#6f6f6f;--s1:#338ced;--s2:#e76624;--warn-bg:#3a2c05;--warn-edge:#fbb315;\
+--good:#4ac26b;--bad:#ff7b72;}}
 body{margin:0;background:var(--bg);color:var(--ink);\
 font:15px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif}
 main{max-width:960px;margin:0 auto;padding:16px}
@@ -27,7 +29,8 @@ padding:.5rem 1rem;margin:0 0 1rem}.warnings p{margin:.25rem 0;font-weight:600}
 table{border-collapse:collapse;font-variant-numeric:tabular-nums}\
 th,td{padding:.25rem .6rem;border-bottom:1px solid var(--rule);text-align:left}\
 thead th{color:var(--ink2);font-weight:600}td.num,th.num{text-align:right}\
-td{overflow-wrap:anywhere}
+td{overflow-wrap:anywhere}td.better{color:var(--good);font-weight:600}\
+td.worse{color:var(--bad);font-weight:600}
 .note{color:var(--ink2);font-size:.9rem;max-width:70ch}
 figure{margin:1rem 0 1.5rem}figcaption{font-weight:600;margin-bottom:.25rem}
 .chart{overflow-x:auto}svg{display:block;width:100%;min-width:560px;max-width:640px;height:auto}
@@ -98,25 +101,35 @@ pub(super) fn render(doc: &Doc) -> String {
 
 /// Writes a table; the first column holds row headers.
 fn table_html(out: &mut String, table: &Table) {
-    let class = |i: usize| {
-        if i >= table.text_columns {
-            " class=\"num\""
-        } else {
-            ""
+    let class = |i: usize, verdict: Option<Verdict>| {
+        let num = i >= table.text_columns;
+        match (num, verdict) {
+            (true, Some(Verdict::Better)) => " class=\"num better\"",
+            (true, Some(Verdict::Worse)) => " class=\"num worse\"",
+            (false, Some(Verdict::Better)) => " class=\"better\"",
+            (false, Some(Verdict::Worse)) => " class=\"worse\"",
+            (true, _) => " class=\"num\"",
+            (false, _) => "",
         }
     };
     out.push_str("<div class=\"scroll\"><table>\n<thead><tr>");
     for (i, h) in table.headers.iter().enumerate() {
-        let _ = write!(out, "<th scope=\"col\"{}>{}</th>", class(i), escape(h));
+        let _ = write!(
+            out,
+            "<th scope=\"col\"{}>{}</th>",
+            class(i, None),
+            escape(h)
+        );
     }
     out.push_str("</tr></thead>\n<tbody>\n");
     for row in &table.rows {
         out.push_str("<tr>");
         for (i, cell) in row.iter().enumerate() {
+            let text = escape(&cell.text);
             if i == 0 {
-                let _ = write!(out, "<th scope=\"row\">{}</th>", escape(cell));
+                let _ = write!(out, "<th scope=\"row\">{text}</th>");
             } else {
-                let _ = write!(out, "<td{}>{}</td>", class(i), escape(cell));
+                let _ = write!(out, "<td{}>{text}</td>", class(i, cell.verdict));
             }
         }
         out.push_str("</tr>\n");
