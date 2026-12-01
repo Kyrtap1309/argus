@@ -1,5 +1,8 @@
-//! The performance gate: the truth propagator over a full-size population
-//! for a week of 1 h windows, finding every pass over 20 fictitious radars.
+//! The performance gate: a full run, as `argus run` does it, of a
+//! full-size population for a week over the 20 fictitious radars of the
+//! test network. The wall time covers population initialisation, the
+//! engine (numerical truth, 1 h windows, passes to 1 s), the run files, the
+//! metrics and the report; data loading is excluded.
 //!
 //! The population is a catalog topped up to the target size with synthetic
 //! copies of its own objects (mean anomaly and RAAN shifted by seeded
@@ -12,12 +15,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use argus_astro::numerical::NumericalPropagator;
-use argus_astro::{EngineConfig, Environment, Population, Site};
+use argus_astro::{Environment, Site};
 use argus_core::Epoch;
+use argus_core::scenario::{CatalogRef, Scenario};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
-use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
+use argus_engine::Event;
+use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir, sha256_file};
+use argus_io::run::{RunInfo, Timings, write_run};
 use argus_sensors::{AnySensor, FieldOfRegard, Radar};
 use serde_json::{Value, json};
 
@@ -401,53 +406,150 @@ fn run_children(options: &Options) -> Result<Value, String> {
     merged.ok_or_else(|| "no runs".to_owned())
 }
 
-/// Loads the data, builds the population and runs every window on a pool
-/// of `threads` threads.
+/// The test network file, relative to the workspace root.
+pub const TEST_NETWORK: &str = "assets/networks/test.toml";
+
+/// The gate scenario: the first `config.sites` sensors of the test network
+/// ([`TEST_NETWORK`], loaded through the scenario code), `config.days`
+/// days from [`start`], numerical truth, the default `[engine]` settings,
+/// no population filter and `catalog` as the recorded catalog. The top-up
+/// is not part of the scenario: the engine gets the topped-up elements.
+///
+/// # Errors
+///
+/// A message if the network file cannot be read or is invalid.
+pub fn scenario(config: &Config, catalog: CatalogRef) -> Result<Scenario, String> {
+    let network = workspace_root().join(TEST_NETWORK);
+    let name = network
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{} has no UTF-8 file name", network.display()))?;
+    let source = format!(
+        r#"schema_version = 1
+name = "bench-gate"
+seed = {SEED}
+start = "2026-12-01T00:00:00 UTC"
+duration = "{days}d"
+
+[catalog]
+snapshot = "sample"
+
+[truth]
+model = "numerical"
+
+[network]
+include = ["{name}"]
+"#,
+        days = config.days
+    );
+    // A scenario file next to the network, so the include resolves.
+    let wrapper = network.with_file_name("bench-gate.toml");
+    let mut scenario = argus_io::scenario::parse(&source, &wrapper, &|include: &Path| {
+        fs::read_to_string(include)
+    })
+    .map_err(|e| format!("{}: {e:?}", network.display()))?;
+    debug_assert_eq!(scenario.start, start());
+    scenario.sensors.truncate(config.sites);
+    scenario.catalog = catalog;
+    scenario.sha256 = argus_io::scenario::canonical_sha256(&scenario).map_err(|e| e.to_string())?;
+    Ok(scenario)
+}
+
+/// The last component of `path`.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// What one full run counted.
+struct Counts {
+    rejected: usize,
+    samples: u64,
+    passes: usize,
+}
+
+/// Loads the data, then on a pool of `threads` threads times the full run
+/// as `argus run` does it: population initialisation and the engine with
+/// a no-op event sink, then the run files, the metrics and the report,
+/// written to a temporary directory.
 fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let config = options.config();
     let data_dir = resolve_dir(None).map_err(|e| e.to_string())?;
-    let env = environment(&data_dir)?;
+    let files = locate(&data_dir, &Manifest::bundled()).map_err(|e| e.to_string())?;
+    let env = Environment::load(&files.de440s, &files.pck, &files.earth_orientation)
+        .map_err(|e| e.to_string())?;
+    let data_files = [&files.de440s, &files.pck, &files.earth_orientation]
+        .into_iter()
+        .map(|path| {
+            Ok((
+                file_name(path),
+                sha256_file(path).map_err(|e| e.to_string())?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let catalog_path = catalog_path(options, &data_dir)?;
     let catalog = argus_io::catalog::load(&catalog_path).map_err(|e| e.to_string())?;
     let population = top_up(&catalog.elements, config.objects);
     if population.elements.is_empty() {
         return Err(format!("{} holds no objects", catalog_path.display()));
     }
-    let sensors = sensors(&env, config.sites)?;
-    let engine = EngineConfig::default();
+    let catalog_ref = if options.quick && options.catalog.is_none() {
+        CatalogRef::Sample
+    } else {
+        CatalogRef::Snapshot {
+            file: file_name(&catalog_path),
+            sha256: Some(catalog.sha256.clone()),
+        }
+    };
+    let scenario = scenario(&config, catalog_ref)?;
+    let sensors = scenario.sensors.len();
+    let info = RunInfo {
+        argus_version: env!("CARGO_PKG_VERSION").to_owned(),
+        scenario,
+        catalog_file: file_name(&catalog_path),
+        catalog_sha256: catalog.sha256.clone(),
+        data_files,
+    };
+    let out_dir =
+        tempfile::tempdir().map_err(|e| format!("cannot create a temporary directory: {e}"))?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .map_err(|e| format!("cannot start {threads} threads: {e}"))?;
-    let truth = NumericalPropagator::truth();
-    let t_start = start();
-    let windows = config.days * 24;
+
     let started = Instant::now();
-    let (rejected, survivors, samples, passes) = pool.install(|| -> Result<_, String> {
-        let mut pop = Population::from_elements(&env, &population.elements, t_start, &engine.steps);
-        let (mut samples, mut passes) = (0_u64, 0_u64);
-        let mut t1 = t_start;
-        for _ in 0..windows {
-            let t0 = t1;
-            t1 = t0 + engine.window.0;
-            let out = pop
-                .advance(&env, &truth, t1, &sensors, &engine)
-                .map_err(|e| format!("window {t0} to {t1}: {e}"))?;
-            samples += out.stats.samples;
-            passes += out.stats.passes_closed;
-        }
-        let (rejected, survivors) = (pop.rejected().len(), pop.objects().len());
-        passes += pop.finish(t1).len() as u64;
-        Ok((rejected, survivors, samples, passes))
+    let counts = pool.install(|| -> Result<Counts, String> {
+        let prepared = argus_engine::build(&info.scenario, &population.elements, &env)
+            .map_err(|e| e.to_string())?;
+        let (data, stats) = argus_engine::run_with_stats(prepared, &env, &mut |_: &Event| {})
+            .map_err(|e| e.to_string())?;
+        let timings = Timings {
+            wall_s: started.elapsed().as_secs_f64(),
+            threads,
+            cpu: cpu_model(),
+            os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        };
+        let metrics = argus_metrics::compute(&data);
+        let report = argus_io::report::render(&info, &metrics);
+        write_run(out_dir.path(), &info, &data, &timings).map_err(|e| e.to_string())?;
+        argus_io::report::write_report(out_dir.path(), &metrics, &report)
+            .map_err(|e| e.to_string())?;
+        Ok(Counts {
+            rejected: data.objects.iter().filter(|o| o.rejected.is_some()).count(),
+            samples: stats.samples,
+            passes: data.passes.len(),
+        })
     })?;
     let wall_s = started.elapsed().as_secs_f64();
     Ok(json!({
         "quick": options.quick,
         "catalog_path": catalog_path.display().to_string(),
         "catalog_sha256": catalog.sha256,
-        "start": t_start.to_string(),
+        "scenario_sha256": info.scenario.sha256,
+        "start": info.scenario.start.to_string(),
         "days": config.days,
-        "sites": config.sites,
+        "network": "test",
+        "sensors": sensors,
         "objects": population.elements.len(),
         "catalog": population.catalog,
         "synthetic": population.synthetic,
@@ -456,10 +558,9 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
         "runs": [{
             "threads": threads,
             "wall_s": (wall_s * 1000.0).round() / 1000.0,
-            "rejected": rejected,
-            "survivors": survivors,
-            "samples": samples,
-            "passes": passes,
+            "rejected": counts.rejected,
+            "samples": counts.samples,
+            "passes": counts.passes,
         }],
     }))
 }
@@ -506,19 +607,21 @@ pub fn table(result: &Value) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "bench-gate: {} objects ({} catalog, {} synthetic), {} sites, {} day(s) from {}, {} build",
+        "bench-gate: full run of {} objects ({} catalog, {} synthetic), \
+         {} sensors of the {} network, {} day(s) from {}, {} build",
         result["objects"],
         result["catalog"],
         result["synthetic"],
-        result["sites"],
+        result["sensors"],
+        result["network"].as_str().unwrap_or("?"),
         result["days"],
         result["start"].as_str().unwrap_or("?"),
         result["build"].as_str().unwrap_or("?"),
     );
-    let _ = writeln!(
-        out,
-        "CPU: {}\n",
-        result["cpu"].as_str().unwrap_or("unknown")
+    let _ = writeln!(out, "CPU: {}", result["cpu"].as_str().unwrap_or("unknown"));
+    out.push_str(
+        "wall time: population initialisation, engine, run files, metrics and report \
+         (data loading excluded)\n\n",
     );
     out.push_str("| threads | objects | rejected | samples | passes | wall (s) |\n");
     out.push_str("|--------:|--------:|---------:|--------:|-------:|---------:|\n");
@@ -539,6 +642,8 @@ pub fn table(result: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use argus_core::scenario::{EngineSettings, PopulationFilter, TruthModel};
+
     use super::*;
 
     #[test]
@@ -636,6 +741,83 @@ mod tests {
         assert!(Options::parse(&["--threads", "0"]).is_err());
         assert!(Options::parse(&["--threads"]).is_err());
         assert!(Options::parse(&["--bogus"]).is_err());
+    }
+
+    #[test]
+    fn scenario_is_the_test_network_over_the_gate_period() {
+        let full = scenario(&Options::default().config(), CatalogRef::Sample)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ids: Vec<&str> = full.sensors.iter().map(|s| s.id.0.as_str()).collect();
+        let expected: Vec<String> = (0..FULL_SITES).map(|k| format!("test-{k:02}")).collect();
+        assert_eq!(ids, expected);
+        for (spec, &(lat, lon)) in full.sensors.iter().zip(&SITES) {
+            assert_eq!((spec.latitude.0, spec.longitude.0), (lat, lon));
+            assert_eq!(spec.min_elevation.0, MIN_ELEVATION_DEG);
+            assert_eq!(spec.max_range.map(|r| r.0), Some(MAX_RANGE_KM));
+        }
+        assert_eq!(full.start, start());
+        assert_eq!(full.duration.0, f64::from(FULL_DAYS) * 86_400.0);
+        assert_eq!(full.truth, TruthModel::Numerical);
+        assert_eq!(full.engine, EngineSettings::default());
+        assert_eq!(full.population, PopulationFilter::default());
+        assert_eq!(full.catalog, CatalogRef::Sample);
+        assert_eq!(
+            Ok(full.sha256.clone()),
+            argus_io::scenario::canonical_sha256(&full)
+        );
+
+        let snapshot = CatalogRef::Snapshot {
+            file: "c.json".to_owned(),
+            sha256: Some("ab".to_owned()),
+        };
+        let quick = Options {
+            quick: true,
+            ..Options::default()
+        };
+        let quick = scenario(&quick.config(), snapshot.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(quick.sensors.len(), QUICK_SITES);
+        assert_eq!(quick.sensors[..], full.sensors[..QUICK_SITES]);
+        assert_eq!(quick.duration.0, f64::from(QUICK_DAYS) * 86_400.0);
+        assert_eq!(quick.catalog, snapshot);
+        assert_ne!(quick.sha256, full.sha256);
+        assert_eq!(
+            Ok(quick.sha256.clone()),
+            argus_io::scenario::canonical_sha256(&quick)
+        );
+    }
+
+    #[test]
+    fn table_has_one_row_per_run() {
+        let result = json!({
+            "objects": 40000,
+            "catalog": 33015,
+            "synthetic": 6985,
+            "sensors": 20,
+            "network": "test",
+            "days": 7,
+            "start": "2026-12-01T00:00:00 UTC",
+            "build": "release",
+            "cpu": "Some CPU",
+            "runs": [
+                {"threads": 8, "rejected": 35, "samples": 1_044_023_184_u64,
+                 "passes": 123_456, "wall_s": 61.234},
+                {"threads": 20, "rejected": 35, "samples": 1_044_023_184_u64,
+                 "passes": 123_456, "wall_s": 40.04},
+            ],
+        });
+        assert_eq!(
+            table(&result),
+            "bench-gate: full run of 40000 objects (33015 catalog, 6985 synthetic), \
+             20 sensors of the test network, 7 day(s) from 2026-12-01T00:00:00 UTC, release build\n\
+             CPU: Some CPU\n\
+             wall time: population initialisation, engine, run files, metrics and report \
+             (data loading excluded)\n\
+             \n\
+             | threads | objects | rejected | samples | passes | wall (s) |\n\
+             |--------:|--------:|---------:|--------:|-------:|---------:|\n\
+             | 8 | 40000 | 35 | 1044023184 | 123456 | 61.2 |\n\
+             | 20 | 40000 | 35 | 1044023184 | 123456 | 40.0 |\n"
+        );
     }
 
     #[test]

@@ -96,3 +96,26 @@ fallback of §2.3 is not needed.
   set's epoch) is closed in favour of the run start, and spec §2.3 now says
   so. Model mismatch between SGP4 and the numerical truth is intended, and
   integrating up to 30 days of element age buys nothing for the metrics.
+- 2026-12-01: the gate now times the full run, as `argus run` does it
+  (M1b). It builds a scenario in code: the test network
+  (`assets/networks/test.toml`, the same 20 radars), the snapshot topped up
+  to 40,000 as before, 7 days from 2026-12-01T00:00 UTC, numerical truth
+  and the default `[engine]` settings (LEO step 20 s, ADR 0013). It runs
+  the engine with a no-op event sink, then writes the run files, the
+  metrics and the report to a temporary directory. The wall time covers
+  population initialisation, the engine (now with pass boundaries bisected
+  to 1 s and the peak search), the run files, the metrics and the report;
+  data loading is still excluded. `passes` are passes, not visible
+  samples. Same catalog and machine (Intel Core i5-14600K, 20 logical
+  CPUs, Linux 6.6 under WSL2, rustc 1.100.1, release build):
+
+  | threads | objects | rejected | samples | passes | wall (s) |
+  |--------:|--------:|---------:|--------:|-------:|---------:|
+  | 8 | 40000 | 35 | 1044023184 | 20711036 | 120.8 |
+  | 20 | 40000 | 35 | 1044023184 | 20711036 | 106.2 |
+
+  On 8 threads the full run takes 120.8 s, about 20 % of the 600 s budget,
+  so the decision stands. The sample count and the rejections equal the
+  earlier propagation-only runs. Going from 8 to 20 threads gains only
+  1.14×, which suggests that more of the run is serial now (event
+  release, file writing, metrics and report); the split was not measured.

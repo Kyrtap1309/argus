@@ -2804,6 +2804,7 @@ dependencies = [
  "argus-core",
  "argus-engine",
  "argus-io",
+ "argus-metrics",
  "argus-sensors",
  "assert_cmd",
  "cargo_metadata",
@@ -2811,6 +2812,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "sgp4",
+ "tempfile",
 ]
 
 [[package]]

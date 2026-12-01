@@ -16,11 +16,13 @@ argus-astro = { path = "../crates/argus-astro" }
 argus-core = { path = "../crates/argus-core" }
 argus-engine = { path = "../crates/argus-engine" }
 argus-io = { path = "../crates/argus-io" }
+argus-metrics = { path = "../crates/argus-metrics" }
 argus-sensors = { path = "../crates/argus-sensors" }
 cargo_metadata.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 sgp4.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 argus-io = { path = "../crates/argus-io", features = ["test-support"] }

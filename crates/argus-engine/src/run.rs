@@ -9,6 +9,15 @@ use argus_core::scenario::TruthModel;
 use crate::build::{EngineError, Prepared, mark_rejected};
 use crate::event::{Event, EventQueue, EventSink};
 
+/// Counts of a run that its [`RunData`] does not hold. Like the results,
+/// they do not depend on the thread count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunStats {
+    /// The (object, sample time) pairs evaluated, summed over the windows,
+    /// by the objects that survived each window.
+    pub samples: u64,
+}
+
 /// Runs `prepared` from its start to its end, window by window, and passes
 /// every event to `sink` in [`Event::key`] order.
 ///
@@ -29,6 +38,19 @@ pub fn run(
     env: &Environment,
     sink: &mut dyn EventSink,
 ) -> Result<RunData, EngineError> {
+    run_with_stats(prepared, env, sink).map(|(data, _)| data)
+}
+
+/// [`run`], also returning the [`RunStats`].
+///
+/// # Errors
+///
+/// As for [`run`].
+pub fn run_with_stats(
+    prepared: Prepared,
+    env: &Environment,
+    sink: &mut dyn EventSink,
+) -> Result<(RunData, RunStats), EngineError> {
     let Prepared {
         start,
         end,
@@ -42,6 +64,7 @@ pub fn run(
     let propagator = NumericalPropagator::truth();
     let mut queue = EventQueue::new();
     let mut passes: Vec<Pass> = Vec::new();
+    let mut stats = RunStats::default();
     let mut t0 = start;
     while t0 < end {
         let t1 = (t0 + config.window.0).min(end);
@@ -51,15 +74,16 @@ pub fn run(
             TruthModel::Sgp4 => population.advance_sgp4(env, t1, &sensors, &config),
         };
         let WindowOutput {
+            stats: window,
             started,
             closed,
             rejected,
-            ..
         } = advanced.map_err(|source| EngineError::Window {
             start: t0,
             end: t1,
             source,
         })?;
+        stats.samples += window.samples;
         for (norad, sensor, t) in started {
             queue.push(Event::PassStart { t, norad, sensor });
         }
@@ -77,13 +101,14 @@ pub fn run(
     }
     release(queue.drain(), &mut passes, sink);
     passes.sort_by_key(Pass::sort_key);
-    Ok(RunData {
+    let data = RunData {
         start,
         end,
         objects,
         sensors: sensor_records,
         passes,
-    })
+    };
+    Ok((data, stats))
 }
 
 /// Hands `events` to `sink` and keeps the pass of every `PassEnd`.

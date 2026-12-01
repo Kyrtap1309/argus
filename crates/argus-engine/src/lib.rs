@@ -15,4 +15,4 @@ mod run;
 
 pub use build::{EngineError, Prepared, build, engine_config, select};
 pub use event::{Event, EventQueue, EventSink};
-pub use run::run;
+pub use run::{RunStats, run, run_with_stats};

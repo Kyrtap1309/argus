@@ -11,7 +11,10 @@ use argus_core::run::RunData;
 use argus_core::scenario::{EngineSettings, PopulationFilter, Scenario, TruthModel};
 use argus_core::units::{Deg, Km, Seconds};
 use argus_core::{Duration, Epoch};
-use argus_engine::{EngineError, Event, EventQueue, EventSink, build, engine_config, run, select};
+use argus_engine::{
+    EngineError, Event, EventQueue, EventSink, RunStats, build, engine_config, run, run_with_stats,
+    select,
+};
 
 fn t0() -> Epoch {
     Epoch::from_gregorian_utc_at_midnight(2026, 11, 30)
@@ -368,6 +371,36 @@ fn run_is_deterministic_across_thread_counts() {
     let (four, four_events) = on(4);
     assert_eq!(one, four);
     assert_eq!(one_events, four_events);
+}
+
+#[test]
+fn run_counts_samples_independent_of_threads() {
+    let Some(env) = environment() else {
+        return;
+    };
+    let scenario = baseline(2.0, TruthModel::Numerical);
+    let catalog =
+        argus_io::catalog::bundled_sample().unwrap_or_else(|e| panic!("bundled sample: {e}"));
+    let on = |threads: usize| -> (RunData, RunStats) {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let prepared = build(&scenario, &catalog.elements, &env)
+                    .unwrap_or_else(|e| panic!("build: {e}"));
+                run_with_stats(prepared, &env, &mut |_: &Event| {})
+                    .unwrap_or_else(|e| panic!("run: {e}"))
+            })
+    };
+    let (one, one_stats) = on(1);
+    let (four, four_stats) = on(4);
+    assert_eq!(one, four);
+    assert_eq!(one_stats, four_stats);
+    // 100 objects over 2 h: LEO objects alone sample every 20 s.
+    assert!(one_stats.samples > 1000, "{one_stats:?}");
+    let (plain, _) = run_scenario(&env, &scenario);
+    assert_eq!(plain, one);
 }
 
 #[test]

@@ -50,16 +50,17 @@ binary with
 
 ## Performance
 
-The truth propagator with coarse-step visibility covers 40,000 objects
-(33,015 from a Space-Track snapshot plus 6,985 synthetic copies), 20 sites
-and 7 days in 1 h windows. Hardware: Intel Core i5-14600K, Linux under
-WSL2, release build
+A full run covers 40,000 objects (33,015 from a Space-Track snapshot plus
+6,985 synthetic copies) with numerical truth, the 20 radars of the test
+network and 7 days in 1 h windows. The wall time covers population
+initialisation, the engine, the run files, the metrics and the report.
+Hardware: Intel Core i5-14600K, Linux under WSL2, release build
 ([ADR 0016](docs/adr/0016-performance-gate.md)):
 
-| threads | objects | rejected | samples | visible | wall (s) |
-|--------:|--------:|---------:|--------:|--------:|---------:|
-| 8 | 40000 | 35 | 1044023184 | 522134969 | 39.8 |
-| 20 | 40000 | 35 | 1044023184 | 522134969 | 27.4 |
+| threads | objects | rejected | samples | passes | wall (s) |
+|--------:|--------:|---------:|--------:|-------:|---------:|
+| 8 | 40000 | 35 | 1044023184 | 20711036 | 120.8 |
+| 20 | 40000 | 35 | 1044023184 | 20711036 | 106.2 |
 
 To reproduce, run `cargo run --release -p xtask -- bench-gate`. It needs
 `argus data fetch catalog --source spacetrack`. The `cargo xtask` alias
