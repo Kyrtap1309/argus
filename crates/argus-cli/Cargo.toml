@@ -14,9 +14,12 @@ workspace = true
 [dependencies]
 argus-astro = { path = "../argus-astro" }
 argus-core = { path = "../argus-core" }
+argus-engine = { path = "../argus-engine" }
 argus-io = { path = "../argus-io" }
+argus-metrics = { path = "../argus-metrics" }
 clap.workspace = true
 miette = { workspace = true, features = ["fancy"] }
+rayon.workspace = true
 thiserror.workspace = true
 
 [[bin]]
@@ -27,4 +30,5 @@ path = "src/main.rs" # the binary name differs from the package name
 argus-io = { path = "../argus-io", features = ["test-support"] }
 assert_cmd.workspace = true
 predicates.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true

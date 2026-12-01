@@ -11,10 +11,10 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
-use argus_io::report::{Report, render, render_compare, write_report};
+use argus_io::report::{Report, render, render_compare, write_compare_report, write_report};
 use argus_io::run::{RunInfo, Timings, write_run};
 use argus_io::scenario::{self, Scenario};
-use argus_metrics::{Metrics, compute};
+use argus_metrics::{Metrics, compare, compute};
 
 fn scenario() -> Scenario {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scenario/minimal.toml");
@@ -263,6 +263,33 @@ fn write_report_writes_three_files() {
         fs::read_to_string(dir.path().join("report.html")).unwrap(),
         report.html
     );
+    no_temp_files(dir.path());
+}
+
+#[test]
+fn write_compare_report_writes_comparison_not_metrics() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = metrics();
+    let mut b = info();
+    b.catalog_sha256 = "cd".repeat(32);
+    let report = render_compare((&info(), &m), (&b, &m));
+    let comparison = compare(&m, &m);
+    fs::write(dir.path().join("report.md"), "old").unwrap();
+    write_compare_report(dir.path(), &comparison, &report).unwrap();
+    let json = fs::read_to_string(dir.path().join("comparison.json")).unwrap();
+    assert_eq!(
+        json,
+        serde_json::to_string_pretty(&comparison).unwrap() + "\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("report.md")).unwrap(),
+        report.markdown
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("report.html")).unwrap(),
+        report.html
+    );
+    assert!(!dir.path().join("metrics.json").exists());
     no_temp_files(dir.path());
 }
 

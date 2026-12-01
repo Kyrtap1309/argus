@@ -3,8 +3,12 @@
 use std::path::PathBuf;
 
 use argus_astro::AstroError;
+use argus_engine::EngineError;
 use argus_io::catalog::CatalogError;
 use argus_io::data::{DataError, FetchError, SnapshotKind};
+use argus_io::run::RunFileError;
+use argus_io::scenario::ScenarioError;
+use miette::Diagnostic;
 
 /// A command that failed. `main` renders it through [`miette::Report`].
 #[derive(Debug, thiserror::Error)]
@@ -53,11 +57,111 @@ pub(crate) enum CliError {
     /// Propagation, a frame transformation or the data load failed.
     #[error(transparent)]
     Astro(#[from] AstroError),
+    /// A scenario file is invalid; its diagnostic is shown as is.
+    #[error(transparent)]
+    Scenario(#[from] ScenarioError),
+    /// The scenario could not be prepared or run.
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    /// A run directory could not be written or read.
+    #[error(transparent)]
+    RunFile(#[from] RunFileError),
+    /// `argus run` without `--force` found its output directory.
+    #[error("{} already exists; pass --force to replace it", .0.display())]
+    OutExists(PathBuf),
+    /// `argus run --force` found an output directory that is neither empty
+    /// nor a run directory.
+    #[error("{} is not an Argus run directory; refusing to replace it", .0.display())]
+    NotRunDir(PathBuf),
+    /// `argus run --force` was asked to replace the current directory or
+    /// one of its ancestors.
+    #[error("{} is the current directory or contains it; refusing to replace it", .0.display())]
+    OutContainsCwd(PathBuf),
+    /// `argus report --compare --out` names a run directory, whose own
+    /// reports the comparison would overwrite.
+    #[error("{} is a run directory; refusing to write a comparison into it", .0.display())]
+    CompareIntoRun(PathBuf),
+    /// The old output directory could not be removed.
+    #[error("cannot replace `{}`", path.display())]
+    Replace {
+        /// The directory.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// The scenario's catalog snapshot is not in the data directory.
+    #[error("catalog snapshot `{}` does not exist", .0.display())]
+    MissingCatalogSnapshot(PathBuf),
+    /// The scenario's catalog snapshot names something other than a file
+    /// in the snapshot directory.
+    #[error("catalog snapshot `{0}` is not a file name")]
+    SnapshotName(String),
+    /// The catalog snapshot's contents do not match the scenario's sha256.
+    #[error("catalog snapshot `{file}` has sha256 {actual}, but the scenario expects {expected}")]
+    CatalogHash {
+        /// The snapshot file name.
+        file: String,
+        /// The scenario's `sha256`.
+        expected: String,
+        /// The file's SHA-256.
+        actual: String,
+    },
+    /// The worker thread pool could not be started.
+    #[error("cannot start {threads} worker threads: {reason}")]
+    Threads {
+        /// The requested number.
+        threads: usize,
+        /// Why it failed.
+        reason: String,
+    },
 }
 
-impl miette::Diagnostic for CliError {
+impl Diagnostic for CliError {
+    fn code<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        match self {
+            Self::Scenario(e) => e.code(),
+            _ => None,
+        }
+    }
+
+    fn source_code(&self) -> Option<&dyn miette::SourceCode> {
+        match self {
+            Self::Scenario(e) => e.source_code(),
+            _ => None,
+        }
+    }
+
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
+        match self {
+            Self::Scenario(e) => e.labels(),
+            _ => None,
+        }
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        match self {
+            Self::Scenario(e) => e.related(),
+            _ => None,
+        }
+    }
+
     fn help<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
         let help = match self {
+            Self::Scenario(e) => return e.help(),
+            Self::MissingCatalogSnapshot(_) => "run `argus data fetch catalog` and set the \
+                scenario's `snapshot` to the new file's name, or copy the file into the \
+                `snapshots` directory"
+                .to_owned(),
+            Self::CatalogHash { .. } => "the snapshot changed since the scenario was written: \
+                restore the original file, or update the scenario's `sha256`"
+                .to_owned(),
+            Self::OutExists(_) => "choose another `--out`, or pass `--force`".to_owned(),
+            Self::OutContainsCwd(_) => "run from outside it, or pass a path that does not \
+                contain the current directory"
+                .to_owned(),
+            Self::CompareIntoRun(_) => "omit `--out` to write into `<RUN_DIR>/compare-<name>`, \
+                or choose another directory"
+                .to_owned(),
             Self::Data(e) | Self::Fetch(FetchError::Data(e)) => data_help(e)?,
             Self::Fetch(e) => fetch_help(e)?,
             Self::NoDataDir(_) => "run `argus data fetch pinned` to create it, or check \

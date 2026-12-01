@@ -3,7 +3,8 @@
 //! [`render`] and [`render_compare`] build a [`Report`]: the same content as
 //! Markdown and as one self-contained HTML page (inline CSS and SVG, no
 //! scripts, no external references, light and dark colour schemes).
-//! [`write_report`] stores it in a run directory with `metrics.json`.
+//! [`write_report`] stores it in a run directory with `metrics.json`;
+//! [`write_compare_report`] stores a comparison with `comparison.json`.
 //!
 //! The output is a function of its inputs only (ADR 0007): no generation
 //! time, fixed number formats and `BTreeMap` order throughout.
@@ -34,9 +35,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use argus_core::Epoch;
-use argus_metrics::{ClassMetrics, CompareRow, Metrics, compare};
+use argus_metrics::{ClassMetrics, CompareRow, Comparison, Metrics, compare};
 
-use crate::run::{METRICS_JSON, REPORT_HTML, REPORT_MD, RunFileError, RunInfo, write_file};
+use crate::run::{
+    COMPARISON_JSON, METRICS_JSON, REPORT_HTML, REPORT_MD, RunFileError, RunInfo, write_file,
+};
 
 /// A rendered report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,17 +345,45 @@ fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
 ///
 /// [`RunFileError`] if `dir` cannot be created or a file cannot be written.
 pub fn write_report(dir: &Path, metrics: &Metrics, report: &Report) -> Result<(), RunFileError> {
+    write_with_json(dir, METRICS_JSON, metrics, report)
+}
+
+/// Writes `comparison.json`, `report.md` and `report.html` into `dir`,
+/// creating it if needed: the output of comparing two runs. Each file is
+/// replaced atomically; other files in `dir` are left alone.
+/// `comparison.json` is `comparison` as pretty-printed JSON with a trailing
+/// newline.
+///
+/// # Errors
+///
+/// [`RunFileError`] if `dir` cannot be created or a file cannot be written.
+pub fn write_compare_report(
+    dir: &Path,
+    comparison: &Comparison,
+    report: &Report,
+) -> Result<(), RunFileError> {
+    write_with_json(dir, COMPARISON_JSON, comparison, report)
+}
+
+/// Writes `value` as pretty JSON to `dir/json_name`, then the report's
+/// Markdown and HTML.
+fn write_with_json(
+    dir: &Path,
+    json_name: &str,
+    value: &impl serde::Serialize,
+    report: &Report,
+) -> Result<(), RunFileError> {
     std::fs::create_dir_all(dir).map_err(|source| RunFileError::CreateDir {
         path: dir.to_path_buf(),
         source,
     })?;
-    let metrics_json = dir.join(METRICS_JSON);
-    let mut json = serde_json::to_string_pretty(metrics).map_err(|source| RunFileError::Json {
-        path: metrics_json.clone(),
+    let path = dir.join(json_name);
+    let mut json = serde_json::to_string_pretty(value).map_err(|source| RunFileError::Json {
+        path: path.clone(),
         source,
     })?;
     json.push('\n');
-    write_file(&metrics_json, json)?;
+    write_file(&path, json)?;
     write_file(&dir.join(REPORT_MD), &report.markdown)?;
     write_file(&dir.join(REPORT_HTML), &report.html)
 }

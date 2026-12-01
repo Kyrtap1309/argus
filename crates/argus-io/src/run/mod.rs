@@ -57,6 +57,10 @@ pub const REPORT_MD: &str = "report.md";
 /// The name of the HTML report, written by [`crate::report::write_report`].
 pub const REPORT_HTML: &str = "report.html";
 
+/// The name of a comparison's metrics, written by
+/// [`crate::report::write_compare_report`].
+pub const COMPARISON_JSON: &str = "comparison.json";
+
 /// The files derived from a run's results; [`write_run`] removes stale ones.
 const DERIVED: [&str; 3] = [METRICS_JSON, REPORT_MD, REPORT_HTML];
 
