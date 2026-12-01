@@ -39,5 +39,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architecture decision record 0016: the performance gate result (40k
   objects, 7 days, 42 s on 8 threads). Numerical truth propagation stays
   the truth model for the whole population.
+- Architecture decision records 0017–0019: discrete-event engine with a
+  total event order, run directory format, metrics in their own crate.
+- ESA orbit classes for catalog objects.
+- Radar and optical sensor models: elevation mask, maximum range, azimuth
+  sector and elevation band; optical sensors also need a dark site (Sun at
+  most −12° by default) and a sunlit target.
+- Pass finding: visibility sampled per mean-motion band (LEO 20 s, MEO
+  120 s, GEO 600 s), cubic Hermite interpolation between samples, pass
+  boundaries bisected to 1 s, and a peak search for passes that fall
+  between samples. `cargo run --release -p xtask -- pass-loss` measures
+  the passes missed against a 1 s reference; ADR 0013 records the results.
+- Scenario format v1: versioned TOML with network includes and excludes,
+  inline sensors, population filters and `[engine]` settings, checked with
+  errors located in the offending file, and a SHA-256 over the resolved
+  scenario.
+- Sensor networks `assets/networks/public.toml` (twelve publicly documented
+  US Space Surveillance Network sites, approximate, with sources) and
+  `assets/networks/test.toml` (the 20 benchmark radars), and the example
+  scenarios `baseline.toml` and `plus-australia.toml`.
+- `argus scenario check`: checks a scenario and its network files.
+- `argus run`: simulates a scenario and writes a run directory (`run.json`,
+  `objects.parquet`, `passes.parquet`, `metrics.json`, `report.md`,
+  `report.html`, `timings.json`), byte-identical on any thread count except
+  `timings.json`.
+- `argus report`: rebuilds a run's metrics and reports from its files;
+  `argus report --compare` compares two runs and warns when their inputs
+  differ.
+- Coverage and revisit metrics per ESA orbit class (`argus-metrics`): seen
+  share, share with fewer than two passes, visible time share, revisit
+  median, 95th percentile and histogram, and sensor use.
+- Usage guide for scenarios, runs and reports; validation rows for pass
+  boundaries, missed passes, interpolation and the optical constraints.
+- CI checks the bundled scenarios and compares the run files of 1 and 4
+  threads on Linux, Windows and macOS.
+
+### Changed
+
+- The performance gate measures the full run as `argus run` does it
+  (engine, run files, metrics and report): 120.8 s on 8 threads for 40k
+  objects over 7 days (ADR 0016).
+- The specification settles the M1b decisions: initial truth states from
+  SGP4 at the run start, the pass-finding method and the sample steps,
+  engine settings in the hashed scenario rather than on the command line,
+  the run directory layout with `timings.json` as its only
+  non-deterministic file, and the `argus-metrics` crate.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

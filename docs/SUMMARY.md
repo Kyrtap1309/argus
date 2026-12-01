@@ -3,6 +3,7 @@
 [Introduction](introduction.md)
 
 - [Specification](spec.md)
+- [Running scenarios](usage/run.md)
 - [Validation](validation.md)
 - [Architecture Decisions](adr/README.md)
   - [0001. Record architecture decisions](adr/0001-record-architecture-decisions.md)

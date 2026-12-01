@@ -9,13 +9,15 @@ optical telescopes observe Earth-orbiting objects, produce measurements,
 determine orbits and maintain a catalog — to answer questions such as
 *"what does an extra radar in Australia buy us?"*
 
-**Status: milestone M1a, data and propagation.** `argus` fetches and verifies
-the ephemeris, Earth-orientation and catalog data, and propagates catalog
-objects with SGP4 or a numerical force model to GCRF states and look angles
-from a ground site; the checks against published references are on the
-[validation](docs/validation.md) page. Sensors and the simulation engine
-arrive in M1b, the 3D player and browser demo in M2 — see the
-[milestones](docs/spec.md#9-milestones).
+**Status: milestone M1b, engine and coverage.** `argus` fetches and
+verifies the ephemeris, Earth-orientation and catalog data, propagates
+catalog objects with SGP4 or a numerical force model, and simulates a
+network of radars and optical telescopes described in a scenario file: it
+finds every pass of every object over every sensor and reports coverage and
+revisit times, for one network or as a comparison of two. The checks
+against published references and reference runs are on the
+[validation](docs/validation.md) page. The 3D player and browser demo
+arrive in M2 — see the [milestones](docs/spec.md#9-milestones).
 
 ## Example
 
@@ -48,6 +50,47 @@ binary with
 `cargo install --locked --path crates/argus-cli`, or replace `argus` with
 `cargo run -p argus-cli --`.
 
+## Network coverage in two commands
+
+What does a radar in Western Australia add to the public network? Two
+commands answer it: `argus run` simulates a scenario, and
+`argus report --compare` compares two runs. The example scenarios in
+`assets/scenarios/` differ only in that radar. They use the bundled
+catalog sample (100 objects) over one day and need the pinned data and an
+Earth-orientation snapshot (`argus data fetch pinned`, `argus data fetch earth-orientation`):
+
+```sh
+argus run assets/scenarios/baseline.toml --out runs/baseline
+argus run assets/scenarios/plus-australia.toml --out runs/plus-australia
+argus report runs/baseline --compare runs/plus-australia
+```
+
+Each run takes under a second on a desktop machine and writes its passes,
+metrics and a Markdown and HTML report; the comparison goes to
+`runs/baseline/compare-plus-australia/`. For a release build without
+installing, replace `argus` with `cargo run --release -p argus-cli --`.
+Rows from its `report.md`, A being the baseline and B the baseline plus
+the radar (the first four for all objects, then two for LEO and one from
+the sensor table):
+
+| Metric | A | B | Δ | Δ % |
+| :--- | ---: | ---: | ---: | ---: |
+| Seen | 98.0 % | 98.0 % | 0.0 pp | 0.0 % |
+| Visible time | 27.5 % | 28.4 % | +0.9 pp | +3.4 % |
+| Revisit median | 14 min 06 s | 24 min 24 s | +10 min 19 s | +73.2 % |
+| Revisit p95 | 1 h 25 min 43 s | 1 h 24 min 18 s | -1 min 25 s | -1.7 % |
+| LEO visible time | 19.0 % | 20.3 % | +1.4 pp | +7.2 % |
+| LEO revisit p95 | 1 h 23 min 23 s | 1 h 22 min 13 s | -1 min 09 s | -1.4 % |
+| `exmouth-radar` passes | — | 207 | — | — |
+
+The radar sees no object that the network missed, but it watches LEO
+objects 7 % longer and adds 207 passes. They split gaps of one to two
+hours, which drop from 848 to 653, into gaps of 15 min to 1 h, which rise
+from 138 to 527. The pooled median gap therefore rises while the long
+gaps shrink; the revisit histograms in the report show the whole
+distribution. The [usage guide](docs/usage/run.md) describes the scenario format, the run
+directory, the metrics and the comparison.
+
 ## Performance
 
 A full run covers 40,000 objects (33,015 from a Space-Track snapshot plus
@@ -70,6 +113,8 @@ builds in debug, which only the quick variant accepts: `cargo xtask bench-gate
 ## Documentation
 
 - [Specification](docs/spec.md): goals, scope, architecture, milestones.
+- [Running scenarios](docs/usage/run.md): scenario format, networks,
+  `argus run`, `argus report` and comparisons.
 - [Validation](docs/validation.md): checks against published references.
 - [Architecture decision records](docs/adr/README.md).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md).
