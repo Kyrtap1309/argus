@@ -18,8 +18,8 @@ pub(crate) struct ReportArgs {
     /// A second run directory (B) to compare with.
     #[arg(long, value_name = "RUN_DIR")]
     compare: Option<PathBuf>,
-    /// Where to write the comparison [default: `<RUN_DIR>/compare-<name of
-    /// the --compare directory>`]. Its `comparison.json`, `report.md` and
+    /// Where to write the comparison (default: `<RUN_DIR>/compare-<name of
+    /// the --compare directory>`). Its `comparison.json`, `report.md` and
     /// `report.html` are replaced; a run directory is refused.
     #[arg(long, value_name = "DIR", requires = "compare")]
     out: Option<PathBuf>,

@@ -1,6 +1,6 @@
 [package]
 name = "argus-metrics"
-description = "Metrics over run records: coverage, revisit and later catalog quality."
+description = "Metrics over run records: coverage, gaps between passes and later catalog quality."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,4 +16,5 @@ argus-core = { path = "../argus-core" }
 serde.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true

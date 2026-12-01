@@ -14,7 +14,7 @@ verifies the ephemeris, Earth-orientation and catalog data, propagates
 catalog objects with SGP4 or a numerical force model, and simulates a
 network of radars and optical telescopes described in a scenario file: it
 finds every pass of every object over every sensor and reports coverage and
-revisit times, for one network or as a comparison of two. The checks
+the gaps between passes, for one network or as a comparison of two. The checks
 against published references and reference runs are on the
 [validation](docs/validation.md) page. The 3D player and browser demo
 arrive in M2 — see the [milestones](docs/spec.md#9-milestones).
@@ -69,27 +69,32 @@ Each run takes under a second on a desktop machine and writes its passes,
 metrics and a Markdown and HTML report; the comparison goes to
 `runs/baseline/compare-plus-australia/`. For a release build without
 installing, replace `argus` with `cargo run --release -p argus-cli --`.
-Rows from its `report.md`, A being the baseline and B the baseline plus
-the radar (the first four for all objects, then two for LEO and one from
-the sensor table):
+Selected rows from its `report.md`, A being the baseline and B the
+baseline plus the radar (four rows for all objects, two for LEO and one
+from the sensor table):
 
 | Metric | A | B | Δ | Δ % |
 | :--- | ---: | ---: | ---: | ---: |
 | Seen | 98.0 % | 98.0 % | 0.0 pp | 0.0 % |
 | Visible time | 27.5 % | 28.4 % | +0.9 pp | +3.4 % |
-| Revisit median | 14 min 06 s | 24 min 24 s | +10 min 19 s | +73.2 % |
-| Revisit p95 | 1 h 25 min 43 s | 1 h 24 min 18 s | -1 min 25 s | -1.7 % |
-| LEO visible time | 19.0 % | 20.3 % | +1.4 pp | +7.2 % |
-| LEO revisit p95 | 1 h 23 min 23 s | 1 h 22 min 13 s | -1 min 09 s | -1.4 % |
+| Mean wait | 1 h 12 min 51 s | 1 h 10 min 37 s | -2 min 13 s | -3.1 % |
+| Time in gaps > 1 h | 62.8 % | 52.4 % | -10.4 pp | -16.6 % |
+| LEO mean wait | 30 min 06 s | 26 min 51 s | -3 min 15 s | -10.8 % |
+| LEO time in gaps > 1 h | 67.6 % | 52.3 % | -15.2 pp | -22.5 % |
 | `exmouth-radar` passes | — | 207 | — | — |
 
-The radar sees no object that the network missed, but it watches LEO
-objects 7 % longer and adds 207 passes. They split gaps of one to two
-hours, which drop from 848 to 653, into gaps of 15 min to 1 h, which rise
-from 138 to 527. The pooled median gap therefore rises while the long
-gaps shrink; the revisit histograms in the report show the whole
-distribution. The [usage guide](docs/usage/run.md) describes the scenario format, the run
-directory, the metrics and the comparison.
+The radar sees no object that the network missed, but it adds 207 passes,
+mostly of LEO objects. A gap is a stretch in which no sensor sees an
+object, the stretches before its first and after its last pass included.
+The mean wait, the expected time from a random moment until the next pass,
+falls by 11 % for LEO, and the share of LEO object-time spent in gaps
+longer than an hour falls from 67.6 % to 52.3 %: the new passes split LEO
+gaps of one to two hours (813 of them in A, 622 in B) into gaps of 15 min
+to 1 h. Nothing changes for GEO and NSO objects, which the radar's 2000 km
+range does not reach. The report also has the max gap per object and
+paired histograms of gap counts by length.
+The [usage guide](docs/usage/run.md) describes the scenario format, the
+run directory, the metrics and the comparison.
 
 ## Performance
 

@@ -52,10 +52,13 @@ impl Radar {
     ///
     /// # Errors
     ///
-    /// [`SensorError::InvalidParameter`] if the minimum elevation is not
-    /// within −5° to 90°, the range is not positive, the field of regard's
-    /// bounds are out of range, or no elevation is left between the higher
-    /// of the mask and the field's lower bound and the field's upper bound.
+    /// [`SensorError::InvalidParameter`] if a value is not finite (other
+    /// than [`crate::NO_RANGE_LIMIT`]), the minimum elevation is not within
+    /// −5° to 90°, the range is not positive, the field of regard's bounds
+    /// are out of range, the azimuth sector has zero width, or no elevation
+    /// is left between the higher of the mask and the field's lower bound
+    /// and the field's upper bound: the checks of
+    /// [`argus_core::scenario::SensorLimits::validate`].
     pub fn with_station(
         id: SensorId,
         site: Site,
@@ -64,7 +67,7 @@ impl Radar {
         max_range: Km,
         field: FieldOfRegard,
     ) -> Result<Self, SensorError> {
-        Geometry::new(id, site, station, min_elevation, max_range, field)
+        Geometry::new(id, site, station, min_elevation, max_range, field, None)
             .map(|geometry| Self { geometry })
     }
 

@@ -8,7 +8,10 @@ use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::RunData;
-use argus_core::scenario::{EngineSettings, PopulationFilter, Scenario, TruthModel};
+use argus_core::scenario::{
+    EngineSettings, PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel,
+};
+use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
 use argus_core::{Duration, Epoch};
 use argus_engine::{
@@ -463,4 +466,86 @@ fn object_re_entering_mid_run_is_marked_rejected() {
         "{reason:?}"
     );
     assert_eq!(data.objects[1].rejected, None);
+}
+
+/// Radars every 12° of latitude and longitude with a -5° mask and no range
+/// limit: something sees any object above about 100 km at every moment.
+fn global_grid() -> Vec<SensorSpec> {
+    let mut sensors = Vec::new();
+    for i in 0..15 {
+        for j in 0..30 {
+            sensors.push(SensorSpec {
+                id: SensorId(format!("g{i:02}-{j:02}")),
+                kind: SensorKind::Radar,
+                latitude: Deg(-84.0 + 12.0 * f64::from(i)),
+                longitude: Deg(-180.0 + 12.0 * f64::from(j)),
+                altitude: Km(0.0),
+                min_elevation: Deg(-5.0),
+                max_range: None,
+                azimuth: None,
+                elevation: None,
+                sun_elevation_max: None,
+                source: None,
+            });
+        }
+    }
+    sensors
+}
+
+#[test]
+fn pass_open_at_rejection_reaches_the_run_files() {
+    let Some(env) = environment() else {
+        return;
+    };
+    let catalog = argus_io::catalog::bundled_sample().unwrap();
+    // As in `object_re_entering_mid_run_is_marked_rejected`, over a network
+    // that sees it the whole time, so a pass is open when it drops out.
+    let mut decaying = element(&catalog.elements[0], 7, 16.4);
+    decaying.drag_term = 0.05;
+    decaying.datetime = sgp4::chrono::NaiveDate::from_ymd_opt(2026, 11, 30)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .unwrap();
+    let mut scenario = baseline(6.0, TruthModel::Numerical);
+    scenario.sensors = global_grid();
+    scenario.sha256 = argus_io::scenario::canonical_sha256(&scenario).unwrap();
+    let prepared = build(&scenario, &[decaying], &env).unwrap();
+    let data = run(prepared, &env, &mut |_: &Event| {}).unwrap();
+    let reason = data.objects[0].rejected.clone().unwrap();
+    assert!(reason.starts_with("re-entered"), "{reason}");
+    let rejected_at: Epoch = reason
+        .rsplit_once(" at ")
+        .and_then(|(_, t)| t.parse().ok())
+        .unwrap_or_else(|| panic!("no time in {reason:?}"));
+    let last = data
+        .passes
+        .iter()
+        .filter(|p| p.norad == NoradId(7))
+        .max_by_key(|p| p.end)
+        .unwrap();
+    println!("{reason}\n{last:?}");
+    assert!(last.end_truncated, "{last:?}");
+    // Closed at the last sample above 100 km, one 20 s LEO step before the
+    // sample that found it below.
+    assert_eq!(last.end + 20.0, rejected_at, "{last:?}");
+
+    // Through the run files: the reason in objects.parquet, the closed
+    // pass in passes.parquet.
+    let info = argus_io::run::RunInfo {
+        argus_version: "test".to_owned(),
+        scenario,
+        catalog_file: "sample".to_owned(),
+        catalog_sha256: "00".repeat(32),
+        data_files: Vec::new(),
+    };
+    let timings = argus_io::run::Timings {
+        wall_s: 0.0,
+        threads: 1,
+        cpu: None,
+        os: "test".to_owned(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    argus_io::run::write_run(dir.path(), &info, &data, &timings).unwrap();
+    let (_, read) = argus_io::run::read_run(dir.path()).unwrap();
+    assert_eq!(read.objects[0].rejected.as_deref(), Some(reason.as_str()));
+    assert!(read.passes.contains(last), "{last:?} not in passes.parquet");
 }

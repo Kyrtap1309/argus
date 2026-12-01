@@ -14,10 +14,16 @@ in which events are handled cannot depend on insertion order or scheduling.
 
 - The engine keeps an event queue ordered by
   `(tai_ns, kind_rank, norad, sensor_index)`. Every key is an integer, so
-  the order is total and ties never fall back to insertion order.
+  the order is total. A `WindowStart` has the key `(tai_ns, 0, 0, 0)`:
+  NORAD id 0 and sensor index 0.
+- Equal keys cannot occur: there is one window start per instant, and one
+  pass start and one pass end per object, sensor and instant. The queue
+  still numbers pushes and breaks ties by that sequence number, but only
+  as a guard; no output depends on it.
 - Time advances by window ticks (ADR 0013). A tick propagates the
-  population in parallel, produces events and merges them into the queue in
-  object order; handling is sequential.
+  population in parallel and produces events, which go into the queue;
+  the queue's key alone fixes the order they are handled in, and handling
+  is sequential.
 - M1b events are `WindowStart`, `PassStart` and `PassEnd`.
 - The queue exists now, although M1b could write passes directly, because
   later milestones add measurement and tasking events. Fixing the order
@@ -27,8 +33,8 @@ in which events are handled cannot depend on insertion order or scheduling.
 
 - New event kinds take a `kind_rank`, which is part of the output contract:
   changing a rank changes output bytes.
-- Handling is sequential, so the queue is not a parallelism bottleneck only
-  as long as handlers stay cheap; heavy work stays in the parallel window
+- Handling is sequential. The queue stays off the critical path only as
+  long as handlers are cheap, so heavy work belongs in the parallel window
   phase.
 
 ## Amendments

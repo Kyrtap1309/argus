@@ -1,5 +1,7 @@
 # The public network over one day of the bundled catalog sample.
-# Runs anywhere: it needs only the data pinned in the repository.
+# The catalog sample ships with the repository; a run also needs the
+# pinned kernels and an Earth-orientation snapshot in the data directory
+# (`argus data fetch pinned` and `argus data fetch earth-orientation`).
 # `plus-australia.toml` is this scenario plus one radar in Western
 # Australia; compare the two runs to see what the radar adds.
 

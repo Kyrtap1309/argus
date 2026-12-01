@@ -22,7 +22,7 @@ use super::schema::{
 };
 use super::{
     CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineSettings, PopulationFilter, SCHEMA_VERSION,
-    Scenario, SensorKind, SensorSpec, TruthModel, defaults, tai_ns,
+    Scenario, SensorKind, SensorSpec, SensorSpecProblem, TruthModel, defaults, tai_ns,
 };
 
 /// The `snapshot` value that names the bundled sample catalog.
@@ -456,63 +456,8 @@ fn add(
 
 /// Checks one sensor; returns it with the span of its id.
 fn sensor(file: &SourceFile, raw: RawSensor) -> Result<(SensorSpec, Range<usize>), ScenarioError> {
-    let id = raw.id.get_ref();
-    // TOML allows nan and inf, which JSON (and so the hash) cannot carry.
-    let numbers = [
-        ("latitude_deg", Some(&raw.latitude_deg)),
-        ("longitude_deg", Some(&raw.longitude_deg)),
-        ("altitude_km", Some(&raw.altitude_km)),
-        ("min_elevation_deg", Some(&raw.min_elevation_deg)),
-        ("max_range_km", raw.max_range_km.as_ref()),
-        ("sun_elevation_max_deg", raw.sun_elevation_max_deg.as_ref()),
-    ]
-    .into_iter()
-    .chain(
-        raw.azimuth_deg
-            .iter()
-            .flatten()
-            .map(|value| ("azimuth_deg", Some(value))),
-    )
-    .chain(
-        raw.elevation_deg
-            .iter()
-            .flatten()
-            .map(|value| ("elevation_deg", Some(value))),
-    );
-    for (name, value) in numbers {
-        if let Some(value) = value.filter(|value| !value.get_ref().is_finite()) {
-            return Err(ScenarioError::at(
-                Kind::NonFinite,
-                format!(
-                    "sensor `{id}`: {name} is {}, not a finite number",
-                    value.get_ref()
-                ),
-                file,
-                Some(value.span()),
-                "not finite",
-            ));
-        }
-    }
-    let latitude = *raw.latitude_deg.get_ref();
-    if !(-90.0..=90.0).contains(&latitude) {
-        return Err(ScenarioError::at(
-            Kind::Latitude,
-            format!("sensor `{id}`: latitude {latitude}° is not within ±90°"),
-            file,
-            Some(raw.latitude_deg.span()),
-            "out of range",
-        ));
-    }
-    let longitude = *raw.longitude_deg.get_ref();
-    if !(-180.0..=360.0).contains(&longitude) {
-        return Err(ScenarioError::at(
-            Kind::Longitude,
-            format!("sensor `{id}`: longitude {longitude}° is not within -180° to 360°"),
-            file,
-            Some(raw.longitude_deg.span()),
-            "out of range",
-        ));
-    }
+    let id = raw.id.get_ref().clone();
+    let spans = FieldSpans::of(&raw);
     let (kind, sun_elevation_max) = match (raw.kind, raw.sun_elevation_max_deg) {
         (RawSensorKind::Radar, Some(sun)) => {
             return Err(ScenarioError::at(
@@ -534,8 +479,8 @@ fn sensor(file: &SourceFile, raw: RawSensor) -> Result<(SensorSpec, Range<usize>
     let spec = SensorSpec {
         id: SensorId(raw.id.into_inner()),
         kind,
-        latitude: Deg(latitude),
-        longitude: Deg(longitude),
+        latitude: Deg(raw.latitude_deg.into_inner()),
+        longitude: Deg(raw.longitude_deg.into_inner()),
         altitude: Km(raw.altitude_km.into_inner()),
         min_elevation: Deg(raw.min_elevation_deg.into_inner()),
         max_range: raw.max_range_km.map(|range| Km(range.into_inner())),
@@ -548,5 +493,124 @@ fn sensor(file: &SourceFile, raw: RawSensor) -> Result<(SensorSpec, Range<usize>
         sun_elevation_max,
         source: raw.source,
     };
+    // The same checks as the sensor constructors, so a scenario that loads
+    // also builds. TOML allows nan and inf, which JSON (and so the hash)
+    // cannot carry; they are caught here too.
+    spec.validate()
+        .map_err(|problems| sensor_error(file, &id, &spans, &problems))?;
     Ok((spec, span))
+}
+
+/// Where each checked key of a `[[sensor]]` table is written.
+struct FieldSpans {
+    fields: Vec<(&'static str, Range<usize>)>,
+    /// Each bound of `azimuth_deg` and `elevation_deg`, with its value.
+    bounds: Vec<(&'static str, f64, Range<usize>)>,
+}
+
+impl FieldSpans {
+    fn of(raw: &RawSensor) -> Self {
+        let pair = |pair: &[Spanned<f64>; 2]| pair[0].span().start..pair[1].span().end;
+        let mut fields = vec![
+            ("latitude_deg", raw.latitude_deg.span()),
+            ("longitude_deg", raw.longitude_deg.span()),
+            ("altitude_km", raw.altitude_km.span()),
+            ("min_elevation_deg", raw.min_elevation_deg.span()),
+        ];
+        fields.extend(
+            raw.max_range_km
+                .as_ref()
+                .map(|v| ("max_range_km", v.span())),
+        );
+        fields.extend(raw.azimuth_deg.as_ref().map(|v| ("azimuth_deg", pair(v))));
+        fields.extend(
+            raw.elevation_deg
+                .as_ref()
+                .map(|v| ("elevation_deg", pair(v))),
+        );
+        fields.extend(
+            raw.sun_elevation_max_deg
+                .as_ref()
+                .map(|v| ("sun_elevation_max_deg", v.span())),
+        );
+        let bounds = [
+            ("azimuth_deg", &raw.azimuth_deg),
+            ("elevation_deg", &raw.elevation_deg),
+        ]
+        .into_iter()
+        .flat_map(|(name, pair)| {
+            pair.iter()
+                .flatten()
+                .map(move |v| (name, *v.get_ref(), v.span()))
+        })
+        .collect();
+        Self { fields, bounds }
+    }
+
+    /// The span of a problem: the offending bound for a non-finite bound of
+    /// a pair, else the whole value.
+    fn of_problem(&self, problem: &SensorSpecProblem) -> Option<Range<usize>> {
+        if let SensorSpecProblem::NonFinite { field, value } = problem
+            && let Some((_, _, span)) = self
+                .bounds
+                .iter()
+                .find(|(name, v, _)| name == field && v.to_bits() == value.to_bits())
+        {
+            return Some(span.clone());
+        }
+        self.get(problem.field())
+    }
+
+    /// The span of `field`, or of the table's id if the key is absent.
+    fn get(&self, field: &str) -> Option<Range<usize>> {
+        self.fields
+            .iter()
+            .find(|(name, _)| *name == field)
+            .map(|(_, span)| span.clone())
+    }
+}
+
+/// One error for every problem of sensor `id`: the first labelled as the
+/// primary location, the others as secondary labels.
+fn sensor_error(
+    file: &SourceFile,
+    id: &str,
+    spans: &FieldSpans,
+    problems: &[SensorSpecProblem],
+) -> ScenarioError {
+    let label = |problem: &SensorSpecProblem| match problem {
+        SensorSpecProblem::NonFinite { .. } => "not finite",
+        SensorSpecProblem::ZeroWidthSector(..) => "zero width",
+        SensorSpecProblem::EmptyBand { .. } => "nothing visible",
+        SensorSpecProblem::MaxRange(_) => "not positive",
+        SensorSpecProblem::SunElevationOnRadar => "set on a radar",
+        _ => "out of range",
+    };
+    let kind = match problems.first() {
+        Some(SensorSpecProblem::NonFinite { .. }) => Kind::NonFinite,
+        Some(SensorSpecProblem::Latitude(_)) => Kind::Latitude,
+        Some(SensorSpecProblem::Longitude(_)) => Kind::Longitude,
+        _ => Kind::SensorParameter,
+    };
+    let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    let mut problems = problems.iter();
+    let first = problems.next();
+    let mut err = ScenarioError::at(
+        kind,
+        format!("sensor `{id}`: {}", text.join("; ")),
+        file,
+        first.and_then(|p| spans.of_problem(p)),
+        first.map_or("here", label),
+    );
+    if let Some(SensorSpecProblem::EmptyBand { band: true, .. }) = first
+        && let Some(span) = spans.get("min_elevation_deg")
+    {
+        err = err.with_label(span, "with this minimum elevation");
+    }
+    for problem in problems {
+        if let Some(span) = spans.of_problem(problem) {
+            err = err.with_label(span, label(problem));
+        }
+    }
+    err
 }

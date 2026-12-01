@@ -38,7 +38,7 @@
 //! [`EARTH_EQUATORIAL_RADIUS_KM`]: `h_p = a(1 − e) − Rₑ` and
 //! `h_a = a(1 + e) − Rₑ`. Inclinations are in degrees.
 
-use std::{error::Error, fmt, str::FromStr};
+use std::{fmt, str::FromStr};
 
 use crate::units::{Deg, Km};
 
@@ -134,19 +134,12 @@ impl fmt::Display for OrbitClass {
 }
 
 /// The error returned when a string is not an ESA orbit-class code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown orbit class `{input}`")]
 pub struct ParseOrbitClassError {
     /// The string that failed to parse.
     pub input: String,
 }
-
-impl fmt::Display for ParseOrbitClassError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unknown orbit class `{}`", self.input)
-    }
-}
-
-impl Error for ParseOrbitClassError {}
 
 impl FromStr for OrbitClass {
     type Err = ParseOrbitClassError;
@@ -290,6 +283,39 @@ mod tests {
             classify(circular(2_000.001), 0.0, Deg(51.6)),
             OrbitClass::Meo
         );
+    }
+
+    #[test]
+    fn inclination_25_stays_with_geo_and_ego() {
+        // Exact altitudes, free of the rounding in a ± Rₑ.
+        let geo_a = 35_786.0 + EARTH_EQUATORIAL_RADIUS_KM;
+        let geo = |i: f64| classify_with_altitudes(geo_a, 0.0, i, 35_786.0, 35_786.0);
+        assert_eq!(geo(25.0), OrbitClass::Geo);
+        assert_eq!(geo(25.0 + 1e-9), OrbitClass::Igo);
+        // Outside the GEO altitude band but in the EGO/IGO semi-major axis band.
+        let a = 40_000.0;
+        let (h_p, h_a) = (
+            a - EARTH_EQUATORIAL_RADIUS_KM,
+            a - EARTH_EQUATORIAL_RADIUS_KM,
+        );
+        let ego = |i: f64| classify_with_altitudes(a, 0.0, i, h_p, h_a);
+        assert_eq!(ego(25.0), OrbitClass::Ego);
+        assert_eq!(ego(25.0 + 1e-9), OrbitClass::Igo);
+        assert_eq!(ego(180.0), OrbitClass::Igo);
+    }
+
+    #[test]
+    fn eccentricity_025_is_inclusive() {
+        let a = 40_000.0;
+        let class = |e: f64, i: f64| {
+            let h_p = a * (1.0 - e) - EARTH_EQUATORIAL_RADIUS_KM;
+            let h_a = a * (1.0 + e) - EARTH_EQUATORIAL_RADIUS_KM;
+            classify_with_altitudes(a, e, i, h_p, h_a)
+        };
+        assert_eq!(class(0.25, 10.0), OrbitClass::Ego);
+        assert_eq!(class(0.25, 40.0), OrbitClass::Igo);
+        assert_ne!(class(0.25 + 1e-9, 10.0), OrbitClass::Ego);
+        assert_ne!(class(0.25 + 1e-9, 40.0), OrbitClass::Igo);
     }
 
     #[test]

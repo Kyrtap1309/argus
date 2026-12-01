@@ -44,6 +44,10 @@ pub enum ScenarioErrorKind {
     NoSensors,
     /// A sensor number that is `nan` or infinite.
     NonFinite,
+    /// Another sensor value out of range: the elevation mask, the range,
+    /// the azimuth sector or elevation band, the Sun limit, or limits that
+    /// leave nothing visible.
+    SensorParameter,
 }
 
 impl ScenarioErrorKind {
@@ -66,6 +70,7 @@ impl ScenarioErrorKind {
             Self::Catalog => "argus::scenario::catalog",
             Self::NoSensors => "argus::scenario::no_sensors",
             Self::NonFinite => "argus::scenario::non_finite",
+            Self::SensorParameter => "argus::scenario::sensor_parameter",
         }
     }
 }
@@ -88,9 +93,13 @@ impl SourceFile {
 /// Render it with a `miette` report handler: it carries the offending file
 /// as its source code and labels the offending tokens. A duplicate sensor id
 /// defined in another file appears as a related diagnostic in that file.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{}", .inner.message)]
 pub struct ScenarioError {
     inner: Box<Inner>,
+    /// Why an included or scenario file could not be read.
+    #[source]
+    cause: Option<std::io::Error>,
 }
 
 #[derive(Debug)]
@@ -101,7 +110,6 @@ struct Inner {
     labels: Vec<LabeledSpan>,
     help: Option<String>,
     related: Vec<Located>,
-    cause: Option<std::io::Error>,
 }
 
 impl ScenarioError {
@@ -131,8 +139,8 @@ impl ScenarioError {
                 labels,
                 help: None,
                 related: Vec::new(),
-                cause: None,
             }),
+            cause: None,
         }
     }
 
@@ -146,8 +154,8 @@ impl ScenarioError {
                 labels: Vec::new(),
                 help: None,
                 related: Vec::new(),
-                cause: Some(cause),
             }),
+            cause: Some(cause),
         }
     }
 
@@ -159,7 +167,7 @@ impl ScenarioError {
 
     /// Keeps `cause` as the error source.
     pub(crate) fn with_cause(mut self, cause: std::io::Error) -> Self {
-        self.inner.cause = Some(cause);
+        self.cause = Some(cause);
         self
     }
 
@@ -223,21 +231,6 @@ impl Diagnostic for ScenarioError {
                 self.inner.related.iter().map(|r| r as &dyn Diagnostic),
             ))
         }
-    }
-}
-
-impl fmt::Display for ScenarioError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.inner.message)
-    }
-}
-
-impl std::error::Error for ScenarioError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.inner
-            .cause
-            .as_ref()
-            .map(|cause| cause as &(dyn std::error::Error + 'static))
     }
 }
 

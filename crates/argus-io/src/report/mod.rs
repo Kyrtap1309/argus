@@ -17,8 +17,8 @@
 //!   non-zero unit down to seconds, lower units zero-padded: `45 s`,
 //!   `2 min 05 s`, `1 h 02 min 05 s`, `1 d 00 h 00 min 00 s`.
 //! - Times are UTC, ISO 8601 to the second: `2026-12-01T00:00:00Z`.
-//! - A missing value (a revisit with no gaps, a relative change from 0) is
-//!   `—`.
+//! - A missing value (a class or sensor absent from one run, a relative
+//!   change from 0, a gap histogram with no gaps) is `—`.
 //!
 //! Every string from the inputs (scenario name, sensor ids, file names) is
 //! escaped for the format it lands in. [`Report::warnings`] holds plain
@@ -35,7 +35,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use argus_core::Epoch;
-use argus_metrics::{ClassMetrics, CompareRow, Comparison, Metrics, compare};
+use argus_core::scenario::{PopulationFilter, TruthModel};
+use argus_metrics::{ClassMetrics, CompareRow, Comparison, GapLengths, Metrics, compare};
 
 use crate::run::{
     COMPARISON_JSON, METRICS_JSON, REPORT_HTML, REPORT_MD, RunFileError, RunInfo, write_file,
@@ -73,35 +74,7 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
         ("Argus version".into(), info.argus_version.clone()),
     ])];
 
-    blocks.push(Block::Heading("Coverage".into()));
-    let mut rows: Vec<Vec<String>> = metrics
-        .by_class
-        .iter()
-        .map(|(class, c)| coverage_row(class, c))
-        .collect();
-    rows.push(coverage_row("all", &metrics.all));
-    blocks.push(Block::Table(Table {
-        headers: [
-            "Class",
-            "Objects",
-            "Seen",
-            "< 2 passes",
-            "Visible time",
-            "Revisit median",
-            "Revisit p95",
-            "Revisit max",
-        ]
-        .map(String::from)
-        .to_vec(),
-        rows,
-        text_columns: 1,
-    }));
-    blocks.push(Block::Note(
-        "Seen: objects with at least one pass. < 2 passes: objects with fewer than two \
-         passes after merging overlapping passes. Visible time: mean share of the period \
-         some sensor sees an object. Revisit: gaps between consecutive passes of an object."
-            .into(),
-    ));
+    coverage_tables(metrics, &mut blocks);
 
     blocks.push(Block::Heading("Sensors".into()));
     blocks.push(Block::Table(Table {
@@ -124,14 +97,15 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
         text_columns: 2,
     }));
 
-    blocks.push(Block::Heading("Revisit gaps".into()));
+    blocks.push(Block::Heading("Gap count by length".into()));
+    blocks.push(Block::Note(GAP_CHART_NOTE.into()));
     let scopes = scopes(metrics);
     let charts: Vec<Block> = scopes
         .iter()
         .filter_map(|(name, c)| {
-            let r = c.revisit.as_ref()?;
+            let r = c.gap_lengths.as_ref()?;
             Some(Block::Histogram(Histogram {
-                title: format!("Revisit gaps, {name} ({} gaps)", r.count),
+                title: format!("Gap count by length, {name} ({} gaps)", r.count),
                 edges: r.histogram.iter().map(|&(e, _)| e).collect(),
                 series: vec![Series {
                     name: name.clone(),
@@ -142,7 +116,7 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
         .collect();
     if charts.is_empty() {
         blocks.push(Block::Note(
-            "No object was seen twice, so there are no revisit gaps.".into(),
+            "No object was seen twice, so there are no gaps between passes.".into(),
         ));
     }
     blocks.extend(charts);
@@ -154,8 +128,77 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
     )
 }
 
+/// The coverage tables of one run: the headline metrics, then the
+/// secondary gap figures.
+fn coverage_tables(metrics: &Metrics, blocks: &mut Vec<Block>) {
+    blocks.push(Block::Heading("Coverage".into()));
+    let mut rows: Vec<Vec<String>> = metrics
+        .by_class
+        .iter()
+        .map(|(class, c)| coverage_row(class, c))
+        .collect();
+    rows.push(coverage_row("all", &metrics.all));
+    blocks.push(Block::Table(Table {
+        headers: [
+            "Class",
+            "Objects",
+            "Seen",
+            "< 2 passes",
+            "Visible time",
+            "Mean wait",
+            "Max gap (median)",
+            "Time in gaps > 1 h",
+        ]
+        .map(String::from)
+        .to_vec(),
+        rows,
+        text_columns: 1,
+    }));
+    blocks.push(Block::Note(
+        "Seen: objects with at least one pass. < 2 passes: objects with fewer than two \
+         passes after merging overlapping passes. Visible time: mean share of the period \
+         some sensor sees an object. A gap is a stretch of the period in which no sensor \
+         sees an object, the stretches before its first and after its last pass included \
+         (an object never seen has one gap, the whole period). Mean wait: from a random \
+         time and object, the mean time until the next pass. Max gap: each object's \
+         longest gap, the median over objects. Time in gaps > 1 h: the share of all \
+         object-time spent in gaps longer than an hour."
+            .into(),
+    ));
+    let mut tail_rows: Vec<Vec<String>> = metrics
+        .by_class
+        .iter()
+        .map(|(class, c)| tail_row(class, c))
+        .collect();
+    tail_rows.push(tail_row("all", &metrics.all));
+    blocks.push(Block::Table(Table {
+        headers: [
+            "Class",
+            "Max gap (p95)",
+            "Time in gaps > 6 h",
+            "Gaps between passes",
+            "Longest gap between passes",
+        ]
+        .map(String::from)
+        .to_vec(),
+        rows: tail_rows,
+        text_columns: 1,
+    }));
+    blocks.push(Block::Note(
+        "Max gap (p95): the 95th percentile over objects of each object's longest gap. \
+         Gaps between passes: the gaps from one pass to the next, the run edges excluded, \
+         as counted in the charts below."
+            .into(),
+    ));
+}
+
+/// The caption of the gap-count charts.
+const GAP_CHART_NOTE: &str = "How many gaps between consecutive passes fall in each length \
+     bin, pooled over the objects. A count, not a wait: one long gap counts once, \
+     however long it is.";
+
 /// Renders the comparison of run `a` with run `b`: each run's inputs, the
-/// metrics side by side with their differences, and paired revisit
+/// metrics side by side with their differences, and paired gap-count
 /// histograms. Warnings flag inputs that differ in ways that make the
 /// comparison less like for like.
 #[must_use]
@@ -214,13 +257,7 @@ fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
             .strip_prefix("sensor.")
             .and_then(|r| r.strip_suffix(".passes"))
         {
-            let present = |m: &Metrics| m.sensors.contains_key(id);
-            sensor_rows.push(compare_row(
-                id,
-                Kind::Count,
-                row,
-                (present(ma), present(mb)),
-            ));
+            sensor_rows.push(compare_row(id, Kind::Count, row));
             continue;
         }
         let Some((scope, name)) = row.metric.split_once('.') else {
@@ -234,20 +271,15 @@ fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
             "seen_share" => ("Seen", Kind::Share),
             "fewer_than_two_share" => ("< 2 passes", Kind::Share),
             "visible_time_share" => ("Visible time", Kind::Share),
-            "revisit_median_s" => ("Revisit median", Kind::Duration),
-            "revisit_p95_s" => ("Revisit p95", Kind::Duration),
+            "mean_wait_s" => ("Mean wait", Kind::Duration),
+            "max_gap_median_s" => ("Max gap (median)", Kind::Duration),
+            "max_gap_p95_s" => ("Max gap (p95)", Kind::Duration),
+            "gap_over_1h_share" => ("Time in gaps > 1 h", Kind::Share),
+            "gap_over_6h_share" => ("Time in gaps > 6 h", Kind::Share),
             _ => (name, Kind::Plain),
         };
-        let present = |m: &Metrics| {
-            if name.starts_with("revisit_") {
-                has_revisit(m, scope)
-            } else {
-                self::scope(m, scope).is_some()
-            }
-        };
-        let present = (present(ma), present(mb));
         if let Some((_, rows)) = current.as_mut() {
-            rows.push(compare_row(label, kind, row, present));
+            rows.push(compare_row(label, kind, row));
         }
     }
     class_tables.extend(current);
@@ -271,7 +303,9 @@ fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
     }
     blocks.push(Block::Note(
         "Δ is B − A; for shares it is in percentage points (pp). Δ % is relative to A. \
-         Revisit values are — where a run has no revisit gaps."
+         A class or sensor missing from a run shows —. Gaps include the stretches before \
+         an object's first and after its last pass; lower is better for the mean wait, \
+         the max gap and the time in long gaps."
             .into(),
     ));
     blocks.push(Block::Heading("Sensor passes".into()));
@@ -282,14 +316,15 @@ fn compare_tables(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
     }));
 }
 
-/// Paired revisit histograms for every class (and `all`) with gaps in
-/// either run.
+/// Paired gap-count histograms for every class (and `all`) with gaps
+/// between passes in either run.
 fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
-    blocks.push(Block::Heading("Revisit gaps".into()));
+    blocks.push(Block::Heading("Gap count by length".into()));
+    blocks.push(Block::Note(GAP_CHART_NOTE.into()));
     let names: BTreeSet<String> = scopes(ma)
         .into_iter()
         .chain(scopes(mb))
-        .filter(|(_, c)| c.revisit.is_some())
+        .filter(|(_, c)| c.gap_lengths.is_some())
         .map(|(n, _)| n)
         .collect();
     // `all` first, as in the comparison tables.
@@ -299,20 +334,20 @@ fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
         .chain(names.iter().filter(|n| *n != "all"));
     let mut any = false;
     for name in ordered {
-        let ra = scope(ma, name).and_then(|c| c.revisit.as_ref());
-        let rb = scope(mb, name).and_then(|c| c.revisit.as_ref());
+        let ra = scope(ma, name).and_then(|c| c.gap_lengths.as_ref());
+        let rb = scope(mb, name).and_then(|c| c.gap_lengths.as_ref());
         let Some(edges) = ra.or(rb).map(|r| r.histogram.iter().map(|&(e, _)| e)) else {
             continue;
         };
         let edges: Vec<f64> = edges.collect();
-        let counts = |r: Option<&argus_metrics::Distribution>| match r {
+        let counts = |r: Option<&GapLengths>| match r {
             Some(r) => r.histogram.iter().map(|&(_, n)| n).collect(),
             None => vec![0; edges.len()],
         };
-        let gaps = |r: Option<&argus_metrics::Distribution>| r.map_or(0, |r| r.count);
+        let gaps = |r: Option<&GapLengths>| r.map_or(0, |r| r.count);
         blocks.push(Block::Histogram(Histogram {
             title: format!(
-                "Revisit gaps, {name} (A {} gaps, B {} gaps)",
+                "Gap count by length, {name} (A {} gaps, B {} gaps)",
                 gaps(ra),
                 gaps(rb)
             ),
@@ -332,7 +367,7 @@ fn paired_histograms(ma: &Metrics, mb: &Metrics, blocks: &mut Vec<Block>) {
     }
     if !any {
         blocks.push(Block::Note(
-            "Neither run saw an object twice, so there are no revisit gaps.".into(),
+            "Neither run saw an object twice, so there are no gaps between passes.".into(),
         ));
     }
 }
@@ -409,7 +444,7 @@ enum Block {
     Facts(Vec<(String, String)>),
     /// A table.
     Table(Table),
-    /// A histogram of revisit gaps.
+    /// A histogram of gap counts by length.
     Histogram(Histogram),
     /// A short explanatory paragraph.
     Note(String),
@@ -426,7 +461,7 @@ struct Table {
     text_columns: usize,
 }
 
-/// A histogram over the fixed revisit bins, with one or two series.
+/// A histogram over the fixed gap-length bins, with one or two series.
 struct Histogram {
     /// What the chart shows.
     title: String,
@@ -553,7 +588,74 @@ fn warnings(a: &RunInfo, b: &RunInfo) -> Vec<String> {
             engine.join(", ")
         ));
     }
+    if sa.truth != sb.truth {
+        out.push(format!(
+            "The truth models differ: A propagates with {}, B with {}.",
+            truth(sa.truth),
+            truth(sb.truth)
+        ));
+    }
+    if sa.population != sb.population {
+        out.push(format!(
+            "The population filters differ: A simulates {}, B simulates {}.",
+            population(&sa.population),
+            population(&sb.population)
+        ));
+    }
+    if a.data_files != b.data_files {
+        let list = |files: &[(String, String)]| {
+            if files.is_empty() {
+                "none".to_owned()
+            } else {
+                files
+                    .iter()
+                    .map(|(name, sha)| format!("{name} (sha256 {sha})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        out.push(format!(
+            "The data files differ: A used {}; B used {}.",
+            list(&a.data_files),
+            list(&b.data_files)
+        ));
+    }
+    if a.argus_version != b.argus_version {
+        out.push(format!(
+            "The Argus versions differ: A was made by {}, B by {}.",
+            a.argus_version, b.argus_version
+        ));
+    }
     out
+}
+
+/// The name of a truth model, as written in a scenario.
+fn truth(model: TruthModel) -> &'static str {
+    match model {
+        TruthModel::Numerical => "numerical",
+        TruthModel::Sgp4 => "sgp4",
+    }
+}
+
+/// A population filter in words.
+fn population(filter: &PopulationFilter) -> String {
+    let mut parts = Vec::new();
+    if let Some(classes) = &filter.classes {
+        let codes: Vec<&str> = classes.iter().map(|c| c.code()).collect();
+        parts.push(format!("classes {}", codes.join(", ")));
+    }
+    if let Some(norad) = &filter.norad {
+        let ids: Vec<String> = norad.iter().map(|n| n.0.to_string()).collect();
+        parts.push(format!("NORAD ids {}", ids.join(", ")));
+    }
+    if let Some(limit) = filter.limit {
+        parts.push(format!("at most {limit} objects"));
+    }
+    if parts.is_empty() {
+        "every object".to_owned()
+    } else {
+        parts.join("; ")
+    }
 }
 
 /// What a compared value measures, for formatting.
@@ -569,10 +671,9 @@ enum Kind {
     Plain,
 }
 
-/// One table row of a comparison. `present` says whether each run has the
-/// value at all (`compare` counts a missing class, sensor or revisit as 0);
-/// a missing side shows `—`, and so do Δ and Δ % unless both are present.
-fn compare_row(label: &str, kind: Kind, row: &CompareRow, present: (bool, bool)) -> Vec<String> {
+/// One table row of a comparison. A value a run does not have, and a
+/// difference that needs both, shows `—`.
+fn compare_row(label: &str, kind: Kind, row: &CompareRow) -> Vec<String> {
     let value = |x: f64| match kind {
         Kind::Share => percent(x),
         Kind::Duration => duration(x),
@@ -583,43 +684,49 @@ fn compare_row(label: &str, kind: Kind, row: &CompareRow, present: (bool, bool))
         Kind::Duration => signed_duration(x),
         Kind::Count | Kind::Plain => signed_number(x),
     };
-    if present != (true, true) {
-        let side = |has: bool, x: f64| if has { value(x) } else { NONE.to_owned() };
-        return vec![
-            label.to_owned(),
-            side(present.0, row.a),
-            side(present.1, row.b),
-            NONE.to_owned(),
-            NONE.to_owned(),
-        ];
-    }
+    let or_none = |x: Option<String>| x.unwrap_or_else(|| NONE.to_owned());
     vec![
         label.to_owned(),
-        value(row.a),
-        value(row.b),
-        delta(row.delta),
-        row.delta_pct
-            .map_or_else(|| NONE.to_owned(), |p| signed(p, " %")),
+        or_none(row.a.map(value)),
+        or_none(row.b.map(value)),
+        or_none(row.delta.map(delta)),
+        or_none(row.delta_pct.map(|p| signed(p, " %"))),
     ]
 }
 
-/// One coverage table row.
+/// One row of the main coverage table.
 fn coverage_row(name: &str, c: &ClassMetrics) -> Vec<String> {
-    let revisit = |f: fn(&argus_metrics::Distribution) -> f64| {
-        c.revisit
-            .as_ref()
-            .map_or_else(|| NONE.to_owned(), |r| duration(f(r)))
-    };
     vec![
         name.to_owned(),
         c.objects.to_string(),
         percent(c.seen_share),
         percent(c.fewer_than_two_share),
         percent(c.visible_time_share),
-        revisit(|r| r.median_s),
-        revisit(|r| r.p95_s),
-        revisit(|r| r.max_s),
+        duration(c.mean_wait_s),
+        duration(c.max_gap_median_s),
+        percent(gap_over(c, 3_600.0)),
     ]
+}
+
+/// One row of the secondary gap table.
+fn tail_row(name: &str, c: &ClassMetrics) -> Vec<String> {
+    let lengths = c.gap_lengths.as_ref();
+    vec![
+        name.to_owned(),
+        duration(c.max_gap_p95_s),
+        percent(gap_over(c, 21_600.0)),
+        lengths.map_or(0, |l| l.count).to_string(),
+        lengths.map_or_else(|| NONE.to_owned(), |l| duration(l.max_s)),
+    ]
+}
+
+/// The share of time in gaps longer than `threshold_s`, or NaN (shown as
+/// `—`) if the metrics do not report that threshold.
+fn gap_over(c: &ClassMetrics, threshold_s: f64) -> f64 {
+    c.gap_over_share
+        .iter()
+        .find(|&&(t, _)| t.to_bits() == threshold_s.to_bits())
+        .map_or(f64::NAN, |&(_, share)| share)
 }
 
 /// The classes of a run by code, then `all`.
@@ -638,11 +745,6 @@ fn scope<'m>(m: &'m Metrics, name: &str) -> Option<&'m ClassMetrics> {
     } else {
         m.by_class.get(name)
     }
-}
-
-/// Whether a class (or `all`) of a run has revisit gaps.
-fn has_revisit(m: &Metrics, name: &str) -> bool {
-    scope(m, name).is_some_and(|c| c.revisit.is_some())
 }
 
 /// The kind of the sensor `id` from the scenario, or `—`.

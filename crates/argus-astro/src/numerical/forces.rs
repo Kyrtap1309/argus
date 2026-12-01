@@ -7,10 +7,12 @@ use super::body::Body;
 use super::density::density;
 use super::third_body::{MU_MOON, MU_SUN, third_body};
 
-/// The Earth's gravitational parameter (km³/s²).
-pub(crate) const MU_EARTH: f64 = 398_600.441_8;
-/// The Earth's equatorial radius (km).
-pub(crate) const EARTH_RADIUS_KM: f64 = 6378.137;
+/// The Earth's gravitational parameter (km³/s²), shared with the orbit
+/// classification.
+pub(crate) const MU_EARTH: f64 = argus_core::orbit_class::MU_EARTH_KM3_S2;
+/// The Earth's equatorial radius (km), shared with the orbit
+/// classification.
+pub(crate) const EARTH_RADIUS_KM: f64 = argus_core::orbit_class::EARTH_EQUATORIAL_RADIUS_KM;
 /// The flattening of the WGS-84 ellipsoid.
 pub(crate) const EARTH_FLATTENING: f64 = 1.0 / 298.257_223_563;
 /// The Earth's rotation rate (rad/s).

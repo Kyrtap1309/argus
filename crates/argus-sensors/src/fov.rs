@@ -4,6 +4,7 @@
 use argus_astro::{Site, SiteGeometry};
 use argus_core::frame::Itrf;
 use argus_core::position::Position;
+use argus_core::scenario::SensorLimits;
 use argus_core::sensor::{SensorId, Station};
 use argus_core::units::{Deg, Km};
 use nalgebra::Vector3;
@@ -74,7 +75,12 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
-    /// Validates the parameters and precomputes the test.
+    /// Validates the parameters with the scenario's checks
+    /// ([`SensorLimits::validate`]; `sun_elevation_max` only for an optical
+    /// sensor) and precomputes the test. [`NO_RANGE_LIMIT`] means no range
+    /// limit.
+    ///
+    /// [`NO_RANGE_LIMIT`]: crate::NO_RANGE_LIMIT
     pub(crate) fn new(
         id: SensorId,
         site: Site,
@@ -82,44 +88,31 @@ impl Geometry {
         min_elevation: Deg,
         max_range: Km,
         field: FieldOfRegard,
+        sun_elevation_max: Option<Deg>,
     ) -> Result<Self, SensorError> {
-        let invalid = |message: String| {
-            Err(SensorError::InvalidParameter {
-                sensor: id.clone(),
-                message,
-            })
+        let limits = SensorLimits {
+            min_elevation,
+            max_range: (max_range != crate::NO_RANGE_LIMIT).then_some(max_range),
+            azimuth: field.azimuth,
+            elevation: Some(field.elevation),
+            sun_elevation_max,
         };
-        if !(-5.0..=90.0).contains(&min_elevation.0) {
-            return invalid(format!(
-                "minimum elevation {} deg is not within -5 to 90",
-                min_elevation.0
-            ));
-        }
-        if max_range.0.is_nan() || max_range.0 <= 0.0 {
-            return invalid(format!("maximum range {} km is not positive", max_range.0));
+        if let Err(problems) = limits.validate() {
+            let message = problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(SensorError::InvalidParameter {
+                sensor: id,
+                message,
+            });
         }
         let (low, high) = (field.elevation.0.0, field.elevation.1.0);
-        if !(-90.0..=90.0).contains(&low) || !(-90.0..=90.0).contains(&high) {
-            return invalid(format!(
-                "field-of-regard elevation ({low}, {high}) deg is not within ±90"
-            ));
-        }
         let lower = min_elevation.0.max(low);
-        if lower > high {
-            return invalid(format!(
-                "elevation band from {lower} to {high} deg is empty \
-                 (minimum elevation {}, field of regard ({low}, {high}))",
-                min_elevation.0
-            ));
-        }
         let sector = match field.azimuth {
             None => None,
             Some((Deg(a), Deg(b))) => {
-                if !(0.0..=360.0).contains(&a) || !(0.0..=360.0).contains(&b) {
-                    return invalid(format!(
-                        "field-of-regard azimuth ({a}, {b}) deg is not within 0 to 360"
-                    ));
-                }
                 if b - a >= 360.0 {
                     None
                 } else {

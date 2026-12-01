@@ -26,7 +26,8 @@ the background population, or the budget is revised.
   drag, Sun and Moon, SRP) with DOP853.
 - **Visibility.** Visibility is sampled on the coarse steps only: LEO 20 s,
   MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s is M1b,
-  so the gate does not include it.
+  so the gate does not include it (it does since the 2026-12-01
+  amendment).
 - **Threads.** It runs itself again as a child process with 8 and with 20
   rayon threads. The wall time covers SGP4 initialisation and every window,
   not data loading.
@@ -63,22 +64,31 @@ thread count (ADR 0007).
 ## Decision
 
 Numerical truth propagation stays the truth model for the whole population.
-On 8 threads the gate takes 42 s, about 7 % of the 600 s budget, so the SGP4
+On 8 threads the gate took 42 s, about 7 % of the 600 s budget, so the SGP4
 fallback of §2.3 is not needed.
+
+The 42 s figure is superseded: it is the propagation-and-sampling gate
+after the first 2026-11-30 amendment (41.6 s; 39.8 s after the second, as
+in the table above). The current figure is the full M1b run of the
+2026-12-01 amendment: 120.8 s on 8 threads, about 20 % of the budget. The
+decision stands on either.
 
 ## Consequences
 
 - The background population uses the same force model as the tracked
   objects. Model mismatch remains only between the truth and filter models,
   as §2.3 intends.
-- The margin (about 14× on 8 threads) has to cover the rest of the run:
-  bisection of pass boundaries (M1b), measurement generation, the filters
-  and tasking. Visibility here is coarse-step only.
-- Going from 8 to 20 threads gains only 1.5×. The E-cores and
-  hyper-threads add little. More threads will not make up for slower
-  per-object work, so we recommend re-running the full gate when the force
-  model or visibility changes. Nothing enforces this: CI runs only
-  `bench-gate --quick`.
+- The margin has to cover the rest of the run: measurement generation,
+  the filters and tasking. Since the 2026-12-01 amendment the gate times
+  the full M1b run (pass-boundary bisection, the peak search, the run
+  files, the metrics and the report), and the margin on 8 threads is
+  about 5× (600 s / 120.8 s); the coarse-step-only gate before it had
+  about 14×.
+- Going from 8 to 20 threads gains only 1.5× for propagation and sampling,
+  and 1.14× for the full run. The E-cores and hyper-threads add little.
+  More threads will not make up for slower per-object work, so we
+  recommend re-running the full gate when the force model or visibility
+  changes. Nothing enforces this: CI runs only `bench-gate --quick`.
 - The numbers belong to one machine and one snapshot. A re-run with a newer
   snapshot changes the counts but should stay within the same order of
   magnitude.

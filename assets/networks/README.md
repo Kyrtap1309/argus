@@ -27,6 +27,20 @@ information.** It is not an operational description of any sensor.
 - Ranges are published maximum ranges for large targets; real detection
   depends on target size, which the model does not represent. The UEWRs use
   the lowest published figure (3000 miles, 4800 km).
+- **Cobra Dane's sector is an assumption.** Its 136° width is published,
+  its boresight is not: the fact sheet says only that it faces west, so
+  the sector is centred on 270°. Uncited secondary descriptions have it
+  facing Kamchatka (a bearing of about 308° from Shemya); no reliable
+  source was found to adopt that.
+- **The Space Fence range (36 000 km) is an assumption** taken from a
+  magazine's description of a beach-ball-sized object at that distance,
+  not from an official figure.
+- **GEODSS Sun limit −6°.** The GEODSS fact sheets say the telescopes
+  "primarily operate between civil sunset and civil sunrise", which is the
+  Sun 6° below the horizon (civil twilight), so the GEODSS sites set
+  `sun_elevation_max_deg = -6.0` instead of the −12° default (nautical
+  twilight). That is the published operating window, not a measured
+  sky-brightness limit.
 - Not modelled: elevation ceilings, radar power and search budgets, weather,
   and the GEODSS altitude band.
 - Some fact sheet sites refuse automated downloads; copies are kept by the

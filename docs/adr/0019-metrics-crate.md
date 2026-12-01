@@ -5,7 +5,7 @@
 
 ## Context
 
-Coverage and revisit metrics are computed from run records, not from
+Coverage and gap metrics are computed from run records, not from
 physics. `argus report` and the GUI need them without linking the
 astrodynamics stack (ADR 0003). M4 and M5 add catalog-quality metrics, which
 should not be scattered over the engine and the report code.
@@ -13,8 +13,10 @@ should not be scattered over the engine and the report code.
 ## Decision
 
 Metrics live in `argus-metrics`, which may depend only on `argus-core`. The
-engine, `argus-io` and the GUI may depend on it; the dependency rule
-(ADR 0010) enforces this.
+engine, `argus-io`, `argus-cli` and the GUI may depend on it; the dependency
+rule (ADR 0010) enforces this. In M1b its users are `argus-io`, whose
+reports render the metrics and comparisons, and `argus-cli`, whose `run`
+and `report` commands compute them.
 
 ## Consequences
 

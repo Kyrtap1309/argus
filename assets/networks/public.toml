@@ -30,7 +30,10 @@ min_elevation_deg = 3.0
 # 2000 mi = 3219 km
 max_range_km = 3200.0
 # 136° wide, centred on 270° (assumed: the fact sheet says only that it
-# "faces the western" area)
+# "faces the western" area). No official boresight is published. Secondary
+# descriptions (Wikipedia, uncited) have it facing Kamchatka and the Kura
+# test range, a bearing of about 308° from Shemya, so the real sector may
+# be turned some 40° to the north; not adopted without a reliable source.
 azimuth_deg = [202.0, 338.0]
 source = "https://www.spaceforce.mil/About-Us/Fact-Sheets/Fact-Sheet-Display/Article/2197716/cobra-dane-radar/"
 
@@ -154,7 +157,8 @@ source = "https://www.buckley.spaceforce.mil/About-Us/Fact-Sheets/Article/229169
 
 # Space Fence (AN/FSY-3), Kwajalein Atoll, Marshall Islands. "360-degrees
 # of azimuth coverage", "+20° to +90° elevation", a beach-ball-sized object
-# "at a of more than 36,000 km" (sic):
+# "at a of more than 36,000 km" (sic; a magazine, not an official figure,
+# so the 36 000 km range is assumed):
 # https://www.airandspaceforces.com/weapons/an-fsy-3/
 # Position: OpenStreetMap way 1487753244, "Kwajalein Atoll Space Fence
 # facility" (8.7233, 167.7185).

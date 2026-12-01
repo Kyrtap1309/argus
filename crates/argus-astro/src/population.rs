@@ -95,8 +95,8 @@ impl Default for EngineConfig {
 impl EngineConfig {
     /// Checks that every duration is positive, the window and the steps are
     /// whole milliseconds, the window is a whole multiple of each step,
-    /// every step is at most a day, and the tolerance is at most the
-    /// smallest step.
+    /// every step is at most a day, and the tolerance is at least 1 ms and at
+    /// most the smallest step.
     ///
     /// # Errors
     ///
@@ -136,6 +136,12 @@ impl EngineConfig {
                 return invalid(format!(
                     "window {} s is not a whole multiple of the {name} {} s",
                     self.window.0, step.0
+                ));
+            }
+            if self.tolerance.0 < crate::passes::MIN_TOLERANCE_S {
+                return invalid(format!(
+                    "boundary tolerance {} s is below the 1 ms minimum",
+                    self.tolerance.0
                 ));
             }
             if self.tolerance.0 > step.0 {

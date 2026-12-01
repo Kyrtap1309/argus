@@ -7,7 +7,7 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
-use argus_metrics::{Metrics, compare, compute};
+use argus_metrics::{ClassMetrics, Metrics, compare, compute};
 
 const DAY_S: f64 = 86_400.0;
 
@@ -81,7 +81,7 @@ fn coverage_counts_unseen_objects() {
     assert_eq!(m.all.fewer_than_two, 4);
     assert!((m.all.fewer_than_two_share - 1.0).abs() < 1e-12);
     assert!((m.all.visible_time_share - 10.0 / DAY_S / 4.0).abs() < 1e-15);
-    assert!(m.all.revisit.is_none());
+    assert!(m.all.gap_lengths.is_none());
     assert_eq!(m.by_class.keys().collect::<Vec<_>>(), ["LEO"]);
     assert!((m.period_s - DAY_S).abs() < 1e-9);
 }
@@ -104,7 +104,7 @@ fn rejected_objects_count_in_denominators_and_their_passes_count() {
 }
 
 #[test]
-fn revisit_uses_interior_gaps_only() {
+fn gap_lengths_use_interior_gaps_only() {
     let data = run(
         DAY_S,
         vec![object(1, OrbitClass::Leo)],
@@ -116,10 +116,8 @@ fn revisit_uses_interior_gaps_only() {
         ],
     );
     let m = compute(&data);
-    let r = m.all.revisit.as_ref().expect("two gaps");
+    let r = m.all.gap_lengths.as_ref().expect("two gaps");
     assert_eq!(r.count, 2);
-    assert!((r.median_s - 90.0).abs() < 1e-9);
-    assert!((r.p95_s - 290.0).abs() < 1e-9);
     assert!((r.max_s - 290.0).abs() < 1e-9);
     assert_eq!(r.histogram.len(), 10);
     let edges: Vec<f64> = r.histogram.iter().map(|&(e, _)| e).collect();
@@ -132,7 +130,9 @@ fn revisit_uses_interior_gaps_only() {
     let counts: Vec<usize> = r.histogram.iter().map(|&(_, c)| c).collect();
     assert_eq!(counts, [0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(m.all.fewer_than_two, 0);
-    assert_eq!(m.by_class["LEO"].revisit, m.all.revisit);
+    assert_eq!(m.by_class["LEO"].gap_lengths, m.all.gap_lengths);
+    // The trailing gap counts in the gap metrics, not in the histogram.
+    assert!((m.all.max_gap_median_s - (DAY_S - 410.0)).abs() < 1e-9);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn overlapping_passes_from_two_sensors_merge() {
         ],
     );
     let m = compute(&data);
-    let r = m.all.revisit.as_ref().expect("one gap");
+    let r = m.all.gap_lengths.as_ref().expect("one gap");
     assert_eq!(r.count, 1);
     assert!((r.max_s - 740.0).abs() < 1e-9);
     assert!((m.all.visible_time_share - 270.0 / DAY_S).abs() < 1e-15);
@@ -169,46 +169,128 @@ fn one_merged_interval_counts_as_fewer_than_two() {
     let m = compute(&data);
     assert_eq!(m.all.seen, 1);
     assert_eq!(m.all.fewer_than_two, 1);
-    assert!(m.all.revisit.is_none());
+    assert!(m.all.gap_lengths.is_none());
+}
+
+fn over(m: &ClassMetrics, threshold_s: f64) -> f64 {
+    m.gap_over_share
+        .iter()
+        .find(|&&(t, _)| (t - threshold_s).abs() < f64::EPSILON)
+        .map_or_else(
+            || panic!("threshold {threshold_s} not reported"),
+            |&(_, s)| s,
+        )
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * b.abs().max(1.0)
 }
 
 #[test]
-fn percentiles_are_nearest_rank() {
-    // Gaps of 10, 20, ..., 200 s (20 gaps), pooled over two objects.
-    let mut passes = Vec::new();
-    let mut t = 0.0;
-    for k in 1..=10 {
-        passes.push(pass(1, 0, t, t + 1.0));
-        t += 1.0 + f64::from(k) * 10.0;
-    }
-    passes.push(pass(1, 0, t, t + 1.0));
-    let mut t = 0.0;
-    for k in 11..=20 {
-        passes.push(pass(2, 0, t, t + 1.0));
-        t += 1.0 + f64::from(k) * 10.0;
-    }
-    passes.push(pass(2, 0, t, t + 1.0));
+fn one_pass_mid_run() {
+    // Gaps of 400 s before and 500 s after the pass.
+    let data = run(
+        1000.0,
+        vec![object(1, OrbitClass::Leo)],
+        vec![sensor("A")],
+        vec![pass(1, 0, 400.0, 500.0)],
+    );
+    let c = compute(&data).all;
+    assert!(close(
+        c.mean_wait_s,
+        (400.0f64.powi(2) + 500.0f64.powi(2)) / 2000.0
+    ));
+    assert!(close(c.max_gap_median_s, 500.0));
+    assert!(close(c.max_gap_p95_s, 500.0));
+    assert_eq!(
+        c.gap_over_share,
+        [(3_600.0, 0.0), (21_600.0, 0.0)],
+        "no gap is over 1 h"
+    );
+    assert!(c.gap_lengths.is_none(), "edge gaps are not interior");
+}
+
+#[test]
+fn no_pass_waits_half_the_period() {
     let data = run(
         DAY_S,
-        vec![object(1, OrbitClass::Leo), object(2, OrbitClass::Geo)],
+        vec![object(1, OrbitClass::Leo)],
         vec![sensor("A")],
-        passes,
+        Vec::new(),
+    );
+    let c = compute(&data).all;
+    assert!(close(c.mean_wait_s, DAY_S / 2.0));
+    assert!(close(c.max_gap_median_s, DAY_S));
+    assert!(close(c.max_gap_p95_s, DAY_S));
+    assert!(close(over(&c, 3_600.0), 1.0));
+    assert!(close(over(&c, 21_600.0), 1.0));
+}
+
+#[test]
+fn pass_touching_an_edge_leaves_one_gap() {
+    for (from, to) in [(0.0, 100.0), (900.0, 1000.0)] {
+        let data = run(
+            1000.0,
+            vec![object(1, OrbitClass::Leo)],
+            vec![sensor("A")],
+            vec![pass(1, 0, from, to)],
+        );
+        let c = compute(&data).all;
+        assert!(close(c.mean_wait_s, 900.0 * 900.0 / 2000.0), "{from}");
+        assert!(close(c.max_gap_median_s, 900.0), "{from}");
+    }
+    // A pass covering the whole period leaves nothing to wait for.
+    let data = run(
+        1000.0,
+        vec![object(1, OrbitClass::Leo)],
+        vec![sensor("A")],
+        vec![pass(1, 0, -10.0, 1010.0)],
+    );
+    let c = compute(&data).all;
+    assert!(c.mean_wait_s.abs() < f64::EPSILON);
+    assert!(c.max_gap_median_s.abs() < f64::EPSILON);
+}
+
+#[test]
+fn long_gap_share_and_max_gap_percentiles() {
+    // Object 1: never seen (gap 1 d). Object 2: seen at 0-10 s and from
+    // 7 h on (one 7 h gap less 10 s, then a tail). Object 3: seen at
+    // 2 h for 10 s, so gaps of 2 h and 22 h less 10 s.
+    let h = 3_600.0;
+    let data = run(
+        DAY_S,
+        vec![
+            object(1, OrbitClass::Leo),
+            object(2, OrbitClass::Leo),
+            object(3, OrbitClass::Geo),
+        ],
+        vec![sensor("A")],
+        vec![
+            pass(2, 0, 0.0, 10.0),
+            pass(2, 0, 7.0 * h, DAY_S),
+            pass(3, 0, 2.0 * h, 2.0 * h + 10.0),
+        ],
     );
     let m = compute(&data);
-    let r = m.all.revisit.as_ref().expect("gaps");
-    assert_eq!(r.count, 20);
-    // Nearest rank: ceil(0.5 * 20) = 10th -> 100 s; ceil(0.95 * 20) = 19th -> 190 s.
-    assert!((r.median_s - 100.0).abs() < 1e-9);
-    assert!((r.p95_s - 190.0).abs() < 1e-9);
-    assert!((r.max_s - 200.0).abs() < 1e-9);
-    let counts: Vec<usize> = r.histogram.iter().map(|&(_, c)| c).collect();
-    assert_eq!(counts, [5, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
-    // Per class: LEO has 10..100, GEO 110..200.
-    let leo = m.by_class["LEO"].revisit.as_ref().expect("LEO gaps");
-    assert!((leo.median_s - 50.0).abs() < 1e-9);
-    assert!((leo.p95_s - 100.0).abs() < 1e-9);
-    let geo = m.by_class["GEO"].revisit.as_ref().expect("GEO gaps");
-    assert!((geo.median_s - 150.0).abs() < 1e-9);
+    let all = &m.all;
+    let exposure = 3.0 * DAY_S;
+    let g2 = 7.0 * h - 10.0;
+    let (g3a, g3b) = (2.0 * h, DAY_S - 2.0 * h - 10.0);
+    assert!(close(
+        over(all, 3_600.0),
+        (DAY_S + g2 + g3a + g3b) / exposure
+    ));
+    assert!(close(over(all, 21_600.0), (DAY_S + g2 + g3b) / exposure));
+    assert!(close(
+        all.mean_wait_s,
+        (DAY_S * DAY_S + g2 * g2 + g3a * g3a + g3b * g3b) / (2.0 * exposure)
+    ));
+    // Longest gaps sorted: g2, g3b, 1 d; nearest-rank median is the 2nd.
+    assert!(close(all.max_gap_median_s, g3b));
+    assert!(close(all.max_gap_p95_s, DAY_S));
+    let leo = &m.by_class["LEO"];
+    assert!(close(leo.max_gap_median_s, g2));
+    assert!(close(leo.max_gap_p95_s, DAY_S));
 }
 
 #[test]
@@ -222,7 +304,7 @@ fn histogram_last_bin_is_open_ended() {
             pass(1, 0, 2.0 * DAY_S, 2.0 * DAY_S + 10.0),
         ],
     );
-    let r = compute(&data).all.revisit.expect("one gap");
+    let r = compute(&data).all.gap_lengths.expect("one gap");
     assert_eq!(r.histogram[9], (86_400.0, 1));
 }
 
@@ -263,10 +345,14 @@ fn empty_run_has_no_nan() {
     assert!(m.all.seen_share.abs() < f64::EPSILON);
     assert!(m.all.fewer_than_two_share.abs() < f64::EPSILON);
     assert!(m.all.visible_time_share.abs() < f64::EPSILON);
+    assert!(m.all.mean_wait_s.abs() < f64::EPSILON);
+    assert!(m.all.max_gap_median_s.abs() < f64::EPSILON);
+    assert!(m.all.max_gap_p95_s.abs() < f64::EPSILON);
+    assert!(m.all.gap_over_share.iter().all(|&(_, s)| s == 0.0));
     assert!(m.by_class.is_empty());
     assert!(m.period_s.is_finite());
     let json = serde_json::to_string(&m).expect("serialize");
-    // `revisit` is the only field that may be null; a NaN would also
+    // `gap_lengths` is the only field that may be null; a NaN would also
     // serialize as null.
     assert_eq!(json.matches("null").count(), 1);
 }
@@ -290,7 +376,7 @@ fn sample() -> Metrics {
 }
 
 #[test]
-fn compare_rows_are_ordered_and_handle_zero() {
+fn compare_rows_are_ordered_and_mark_absent_values() {
     let a = sample();
     // Run b: only LEO and MEO objects, an extra sensor, and no GEO.
     let b = compute(&run(
@@ -307,8 +393,11 @@ fn compare_rows_are_ordered_and_handle_zero() {
             "seen_share",
             "fewer_than_two_share",
             "visible_time_share",
-            "revisit_median_s",
-            "revisit_p95_s",
+            "mean_wait_s",
+            "max_gap_median_s",
+            "max_gap_p95_s",
+            "gap_over_1h_share",
+            "gap_over_6h_share",
         ] {
             expected.push(format!("{scope}.{m}"));
         }
@@ -319,41 +408,88 @@ fn compare_rows_are_ordered_and_handle_zero() {
     assert_eq!(names, expected);
 
     let row = |name: &str| c.rows.iter().find(|r| r.metric == name).expect(name);
-    // GEO present in a only: b side is zero.
+    // GEO present in a only: no value on the b side, so no difference.
     let geo = row("GEO.seen_share");
-    assert!((geo.a - 1.0).abs() < 1e-12);
-    assert!(geo.b.abs() < f64::EPSILON);
-    assert!((geo.delta + 1.0).abs() < 1e-12);
-    assert_eq!(geo.delta_pct, Some(-100.0));
-    // MEO present in b only: a == 0, so no percentage.
-    let meo = row("MEO.seen_share");
-    assert!(meo.a.abs() < f64::EPSILON);
-    assert!((meo.b - 1.0).abs() < 1e-12);
-    assert_eq!(meo.delta_pct, None);
-    // Revisit missing on b counts as zero.
-    let leo_med = row("LEO.revisit_median_s");
-    assert!((leo_med.a - 90.0).abs() < 1e-9);
-    assert!(leo_med.b.abs() < f64::EPSILON);
-    // Sensor missing on a side counts as zero passes.
+    assert_eq!(geo.a, Some(1.0));
+    assert_eq!(geo.b, None);
+    assert_eq!(geo.delta, None);
+    assert_eq!(geo.delta_pct, None);
+    // MEO present in b only.
+    let meo = row("MEO.mean_wait_s");
+    assert_eq!(meo.a, None);
+    assert!(meo.b.is_some());
+    assert_eq!(meo.delta, None);
+    // LEO in both: run a's object 2 is never seen, run b has no object 2.
+    let leo = row("LEO.seen_share");
+    assert_eq!(leo.a, Some(0.5));
+    assert_eq!(leo.b, Some(1.0));
+    assert_eq!(leo.delta, Some(0.5));
+    assert_eq!(leo.delta_pct, Some(100.0));
+    // A value of 0 in a: a difference, but no percentage.
+    let few = row("all.gap_over_6h_share");
+    assert!(few.a.is_some() && few.b.is_some() && few.delta.is_some());
+    // Sensor missing on a side has no pass count there.
     let z = row("sensor.Z.passes");
-    assert!(z.a.abs() < f64::EPSILON);
-    assert!((z.b - 1.0).abs() < f64::EPSILON);
+    assert_eq!(z.a, None);
+    assert_eq!(z.b, Some(1.0));
+    assert_eq!(z.delta, None);
     assert_eq!(z.delta_pct, None);
     let sa = row("sensor.A.passes");
-    assert!((sa.a - 2.0).abs() < f64::EPSILON);
-    assert!((sa.b - 1.0).abs() < f64::EPSILON);
+    assert_eq!(sa.a, Some(2.0));
+    assert_eq!(sa.b, Some(1.0));
+    assert_eq!(sa.delta, Some(-1.0));
     assert_eq!(sa.delta_pct, Some(-50.0));
+    let sb = row("sensor.B.passes");
+    assert_eq!((sb.a, sb.b), (Some(2.0), None));
     for r in &c.rows {
-        assert!(r.a.is_finite() && r.b.is_finite() && r.delta.is_finite());
-        assert!(r.delta_pct.is_none_or(f64::is_finite));
+        for v in [r.a, r.b, r.delta, r.delta_pct].into_iter().flatten() {
+            assert!(v.is_finite(), "{}", r.metric);
+        }
+        assert_eq!(r.delta.is_some(), r.a.is_some() && r.b.is_some());
     }
+    let json = serde_json::to_value(&c).expect("serialize");
+    let z = json["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|r| r["metric"] == "sensor.Z.passes")
+        .expect("row");
+    assert!(z["a"].is_null() && z["delta"].is_null() && z["delta_pct"].is_null());
+    assert_eq!(z["b"], 1.0);
+}
+
+#[test]
+fn compare_with_zero_has_no_percentage() {
+    let a = compute(&run(
+        DAY_S,
+        vec![object(1, OrbitClass::Leo)],
+        vec![sensor("A")],
+        Vec::new(),
+    ));
+    let b = compute(&run(
+        DAY_S,
+        vec![object(1, OrbitClass::Leo)],
+        vec![sensor("A")],
+        vec![pass(1, 0, 0.0, 10.0)],
+    ));
+    let c = compare(&a, &b);
+    let seen = c
+        .rows
+        .iter()
+        .find(|r| r.metric == "all.seen_share")
+        .expect("row");
+    assert_eq!(
+        (seen.a, seen.b, seen.delta),
+        (Some(0.0), Some(1.0), Some(1.0))
+    );
+    assert_eq!(seen.delta_pct, None);
 }
 
 #[test]
 fn compare_with_itself_has_zero_deltas() {
     let a = sample();
     let c = compare(&a, &a);
-    assert!(c.rows.iter().all(|r| r.delta.abs() < f64::EPSILON));
+    assert!(c.rows.iter().all(|r| r.delta == Some(0.0)));
 }
 
 #[test]

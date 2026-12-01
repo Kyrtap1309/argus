@@ -1,4 +1,4 @@
-//! Hand-written SVG bar charts of revisit histograms.
+//! Hand-written SVG bar charts of gap-count histograms.
 //!
 //! Colours come from the page's CSS classes (`s0`, `s1`, `grid`, `axis`),
 //! so a chart follows the light or dark scheme. Inline SVG in HTML5 needs

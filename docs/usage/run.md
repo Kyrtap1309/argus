@@ -115,11 +115,35 @@ Details:
   JSON. Comments, formatting and the split into network files do not
   change it.
 
-`argus scenario check` checks the format, the includes, the durations, the
-site coordinates and the uniqueness of the ids. The remaining sensor
-limits (the mask range, a positive range, sector and band bounds, a
-non-empty elevation band, the Sun elevation of optical sensors) are checked
-when `argus run` builds the sensors.
+`argus scenario check` loads the scenario as `argus run` does, without the
+data directory, and checks:
+
+- the TOML syntax, `schema_version = 1` in the scenario and in every
+  network file, and no unknown or missing keys in any table;
+- `start`: a time hifitime can parse, within the range of a file time
+  (about 1608 to 2192);
+- `duration`, `window` and the steps: a positive whole number and a unit;
+  every step divides the window;
+- `[catalog]`: `snapshot` is `"sample"` or a plain file name (no path);
+  `sha256`, if given, is 64 hexadecimal digits and is not used with the
+  sample;
+- `[population]`: every class is an ESA orbit class code;
+- `[network]`: every include can be read (relative to the including
+  file), no network file has a `[network]` table of its own, and every
+  `exclude` names an included sensor;
+- sensor ids are unique across the scenario and its networks, and at least
+  one sensor is left;
+- each sensor's values, with the checks the sensor models apply when
+  `argus run` builds them: every number finite; latitude within ±90° and
+  longitude within −180° to 360°; `min_elevation_deg` within −5° to 90°;
+  `max_range_km` positive; `azimuth_deg` bounds within 0° to 360° and not
+  the same direction (zero width), `[0.0, 360.0]` being the full circle;
+  `elevation_deg` bounds within ±90°, and something visible between the
+  higher of the mask and the band's lower bound and the band's upper bound;
+  `sun_elevation_max_deg` within ±90° and only on optical sensors.
+
+It does not check that a catalog snapshot exists or matches its `sha256`,
+or that the data files are present; `argus run` does.
 
 ## Networks
 
@@ -197,7 +221,7 @@ standard error; `--quiet` drops them.
 | `objects.parquet` | one row per object, by NORAD id: `norad`, `name`, `class` (ESA code), `rejected_reason` | yes |
 | `passes.parquet` | one row per pass, by start time, NORAD id and sensor: `norad`, `sensor_id`, `start_tai_ns`, `end_tai_ns`, `max_elevation_deg`, `t_max_elevation_tai_ns`, `min_range_km`, `start_truncated`, `end_truncated` | yes |
 | `metrics.json` | the metrics below | yes |
-| `report.md`, `report.html` | the report: coverage per orbit class, sensor use and revisit histograms; the HTML page is self-contained | yes |
+| `report.md`, `report.html` | the report: coverage per orbit class, sensor use and gap-count histograms; the HTML page is self-contained | yes |
 | `timings.json` | wall time, thread count, CPU model, operating system | no |
 
 Times in the Parquet files are TAI nanoseconds since the hifitime
@@ -228,13 +252,36 @@ denominator; their passes before rejection count.
   sensors, are merged into one.
 - **Visible time:** the mean over objects of the time at least one sensor
   sees the object, as a share of the run period.
-- **Revisit:** the gaps between consecutive merged passes of an object,
-  pooled over the objects of the class. The time before the first pass and
-  after the last does not count. The median and the 95th percentile are
-  nearest-rank (the value of rank ⌈p/100 · n⌉), and the histogram has
-  fixed bins with lower edges 0, 60, 300, 900, 1 800, 3 600, 7 200,
-  14 400, 28 800 and 86 400 s, the last open-ended, so that two runs
-  are comparable. A class without gaps has no revisit values (`—`).
+- **Gaps.** A gap is a stretch of the run period in which no sensor sees
+  an object, after its passes are merged: the stretch from the run start
+  to the first pass, those between passes, and the one from the last pass
+  to the run end, each counted only if it is longer than zero. An object
+  never seen has one gap, the whole period. With `N` objects in the class
+  and a run period `T`:
+  - **Mean wait** (`mean_wait_s`): Σ g² / (2 · N · T) over every gap `g`
+    of every object of the class. It is the mean, over a random instant of
+    the period and a random object, of the time until some sensor next sees
+    the object; a gap that runs to the end of the period is counted up to
+    the end. It is the headline figure for how quickly the network gets
+    back to an object.
+  - **Max gap** (`max_gap_median_s`, `max_gap_p95_s`): each object's
+    longest gap, then the nearest-rank median and 95th percentile over the
+    objects (the value of rank ⌈p/100 · N⌉).
+  - **Time in gaps over 1 h and 6 h** (`gap_over_share`, as
+    `[threshold_s, share]` pairs for 3 600 and 21 600 s): the summed length
+    of the gaps longer than the threshold, divided by N · T.
+
+  Adding a pass never makes any of these worse, so one more sensor can only
+  lower or keep them. They are 0 for a class with no objects or an empty
+  period; a class absent from the run does not appear.
+- **Gap count by length** (`gap_lengths`): the gaps between consecutive
+  merged passes only (not the stretches at the run edges), pooled over the
+  objects: their number, the longest, and a histogram with fixed bins with
+  lower edges 0, 60, 300, 900, 1 800, 3 600, 7 200, 14 400, 28 800 and
+  86 400 s, the last open-ended, so that two runs are comparable. It counts
+  gaps, not waiting time: a new sensor that splits one 90 min gap into two
+  of 45 min raises the count of shorter gaps while the wait drops. `null`
+  when the class has no gaps between passes.
 - **Sensor use:** per sensor, the number of passes and the busy time (the
   union of its passes) with its share of the period.
 
@@ -265,15 +312,18 @@ its reports would no longer match its `metrics.json`.
 
 The comparison has one row per metric: for all objects and for each orbit
 class in either run the seen share, the fewer-than-two share, the visible
-time share, the revisit median and the revisit 95th percentile, then the
-pass count of each sensor in either run. Each row holds A, B, the
-difference B − A and the relative difference 100 · (B − A) / A in percent
-(`delta_pct`, empty when A is 0). For shares the report gives the
-difference in percentage points (pp). In `comparison.json` a class or
-sensor missing from one run, and a revisit value of a class without gaps,
-count as 0; the reports show them as `—`.
+time share, the mean wait, the median and 95th percentile of the max gap
+and the time in gaps over 1 h and over 6 h (`gap_over_1h_share`,
+`gap_over_6h_share`), then the pass count of each sensor in either run.
+Each row holds A, B, the difference B − A (`delta`) and the relative
+difference 100 · (B − A) / A in percent (`delta_pct`). In
+`comparison.json` a class or sensor missing from one run is `null` on that
+side, and so are `delta` and `delta_pct`; `delta_pct` is also `null` when A
+is 0. The reports show `null` as `—` and give differences of shares in
+percentage points (pp). The paired gap-count histograms follow the tables.
 
 Before comparing, `argus report` warns on standard error, and at the top of
 both reports, when the runs used different catalogs (by SHA-256), start
-times, durations or engine settings: differences in the results may then
-come from the inputs rather than the network.
+times, durations, engine settings, truth models, population filters, data
+files (by name and SHA-256) or Argus versions: differences in the results
+may then come from the inputs rather than the network.

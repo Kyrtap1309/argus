@@ -367,6 +367,22 @@ fn sgp4_truth_samples_sgp4_in_gcrf() {
             "NORAD {}",
             object.norad.0
         );
+        // The velocity is rotated with the same matrix, not left in TEME.
+        let expected_v = to_gcrf.matrix() * teme.velocity_km_s;
+        assert!(
+            (object.state.velocity_km_s - expected_v).norm() < 1e-12,
+            "NORAD {}",
+            object.norad.0
+        );
+        // And it agrees with ANISE's full TEME→GCRF state transform, whose
+        // frame-rate terms are far below a mm/s.
+        let anise: State<Gcrf> = env.transform(&teme).unwrap();
+        assert!(
+            (object.state.velocity_km_s - anise.velocity_km_s).norm() < 1e-6,
+            "NORAD {}: {} km/s",
+            object.norad.0,
+            (object.state.velocity_km_s - anise.velocity_km_s).norm()
+        );
     }
 }
 

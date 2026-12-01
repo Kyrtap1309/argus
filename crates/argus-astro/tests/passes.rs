@@ -266,9 +266,10 @@ fn boundaries_match_a_one_second_reference() {
     }
 }
 
-/// Window independence: the same scenario run in 600 s, 1 800 s, 3 600 s and
-/// 7 200 s windows finds the same passes. The 1 h default step grid divides
-/// every length, and the 6 h scenario is a whole number of each.
+/// Window independence: the same scenario run in 600 s, 1 800 s, 3 600 s,
+/// 7 200 s and 21 600 s (one window for the whole run) windows finds the
+/// same passes. The default steps divide every length, and the 6 h scenario
+/// is a whole number of each.
 #[test]
 fn pass_spanning_windows_is_one_pass() {
     let Some(env) = common::environment() else {
@@ -277,7 +278,17 @@ fn pass_spanning_windows_is_one_pass() {
     let hourly = leo_scenario(&env, &EngineConfig::default());
     assert_eq!(EngineConfig::default().window, Seconds(3600.0));
     println!("{} passes", hourly.len());
-    for window in [600.0, 1800.0, 7200.0] {
+    // The test means something only if some pass crosses a window edge.
+    let t0 = start();
+    let crosses = |p: &Pass, window: f64| {
+        let (a, b) = (seconds(p.start, t0) / window, seconds(p.end, t0) / window);
+        a.floor() < b.floor() && b.fract() > 0.0
+    };
+    let crossing = hourly.iter().filter(|p| crosses(p, 3600.0)).count();
+    println!("{crossing} passes cross an hour edge");
+    assert!(crossing > 0, "no pass crosses a window edge");
+    // 21 600 s: the whole 6 h scenario in one window.
+    for window in [600.0, 1800.0, 7200.0, 21_600.0] {
         let config = EngineConfig {
             window: Seconds(window),
             ..EngineConfig::default()
@@ -400,6 +411,14 @@ fn rejected_object_closes_its_open_pass() {
     assert!(pass.start_truncated && pass.end_truncated, "{pass:?}");
     assert_eq!(pass.start, t0);
     assert!(pass.end > t0 && pass.end < t0 + 600.0, "{pass:?}");
+    // The pass ends at the last good sample: one 20 s step before the
+    // sample that found the object below 100 km.
+    let below: Epoch = rejected[0]
+        .1
+        .rsplit_once(" at ")
+        .and_then(|(_, t)| t.parse().ok())
+        .unwrap_or_else(|| panic!("no time in {rejected:?}"));
+    assert_eq!(pass.end + 20.0, below, "{pass:?}");
 }
 
 fn scenario_on(env: &Environment, threads: usize) -> Vec<Pass> {
@@ -429,6 +448,11 @@ fn passes_are_deterministic_across_thread_counts() {
 #[test]
 fn engine_config_rejects_misaligned_window() {
     assert!(EngineConfig::default().validate().is_ok());
+    let fine = EngineConfig {
+        tolerance: Seconds(1e-3),
+        ..EngineConfig::default()
+    };
+    assert!(fine.validate().is_ok());
     let misaligned = EngineConfig {
         window: Seconds(3590.0),
         ..EngineConfig::default()
@@ -443,6 +467,12 @@ fn engine_config_rejects_misaligned_window() {
         },
         EngineConfig {
             tolerance: Seconds(0.0),
+            ..EngineConfig::default()
+        },
+        // Below 1 ms: bisection could otherwise stall on the spacing of
+        // floating-point times.
+        EngineConfig {
+            tolerance: Seconds(1e-4),
             ..EngineConfig::default()
         },
         EngineConfig {

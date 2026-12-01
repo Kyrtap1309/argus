@@ -148,6 +148,24 @@ fn hash_ignores_formatting() {
 }
 
 #[test]
+fn hash_ignores_the_sign_of_zero() {
+    let main = format!(
+        "{HEAD}{}",
+        sensor("s1", "radar", "azimuth_deg = [0.0, 90.0]\n")
+    );
+    let negative = main
+        .replace("altitude_km = 0.0", "altitude_km = -0.0")
+        .replace("[0.0, 90.0]", "[-0.0, 90.0]");
+    let a = parse_with(&main, &[]).unwrap();
+    let b = parse_with(&negative, &[]).unwrap();
+    assert!(b.sensors[0].altitude.0.is_sign_negative());
+    assert_eq!(a.sha256, b.sha256);
+    let json = scenario::to_json(&b).unwrap();
+    assert!(!json.contains("-0.0"), "{json}");
+    assert_eq!(scenario::from_json(&json).unwrap().sha256, b.sha256);
+}
+
+#[test]
 fn scenario_round_trips_through_json() {
     let mixed = scenario::load(&fixture("mixed.toml")).unwrap();
     let json = scenario::to_json(&mixed).unwrap();
@@ -392,6 +410,146 @@ fn cases() -> Vec<Case> {
             at: vec![("main.toml", "sun_elevation_max_deg", "-6.0")],
         },
         Case {
+            name: "nan latitude",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "").replace("latitude_deg = 1.0", "latitude_deg = nan")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::NonFinite,
+            at: vec![("main.toml", "latitude_deg", "nan")],
+        },
+        Case {
+            name: "infinite longitude",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "").replace("longitude_deg = 2.0", "longitude_deg = -inf")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::NonFinite,
+            at: vec![("main.toml", "longitude_deg", "-inf")],
+        },
+        Case {
+            name: "nan elevation mask",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "")
+                    .replace("min_elevation_deg = 5.0", "min_elevation_deg = nan")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::NonFinite,
+            at: vec![("main.toml", "min_elevation_deg", "nan")],
+        },
+        Case {
+            name: "elevation mask below -5",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "")
+                    .replace("min_elevation_deg = 5.0", "min_elevation_deg = -5.5")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "min_elevation_deg", "-5.5")],
+        },
+        Case {
+            name: "elevation mask above 90",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "optical", "")
+                    .replace("min_elevation_deg = 5.0", "min_elevation_deg = 90.5")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "min_elevation_deg", "90.5")],
+        },
+        Case {
+            name: "zero range",
+            main: format!("{HEAD}{}", sensor("s1", "radar", "max_range_km = 0.0\n")),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "max_range_km", "0.0")],
+        },
+        Case {
+            name: "negative range",
+            main: format!("{HEAD}{}", sensor("s1", "radar", "max_range_km = -100.0\n")),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "max_range_km", "-100.0")],
+        },
+        Case {
+            name: "nan azimuth",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "azimuth_deg = [nan, 10.0]\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::NonFinite,
+            at: vec![("main.toml", "azimuth_deg", "nan")],
+        },
+        Case {
+            name: "azimuth out of range",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "azimuth_deg = [-10.0, 90.0]\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "azimuth_deg", "-10.0")],
+        },
+        Case {
+            name: "zero-width azimuth sector",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "azimuth_deg = [45.0, 45.0]\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "azimuth_deg", "45.0")],
+        },
+        Case {
+            name: "elevation band out of range",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "elevation_deg = [0.0, 95.0]\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "elevation_deg", "0.0")],
+        },
+        Case {
+            name: "inverted elevation band",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "elevation_deg = [40.0, 30.0]\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "elevation_deg", "40.0")],
+        },
+        Case {
+            name: "elevation mask empties the band",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "radar", "").replace(
+                    "min_elevation_deg = 5.0",
+                    "min_elevation_deg = 50.0\nelevation_deg = [0.0, 40.0]"
+                )
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "elevation_deg = [", "0.0")],
+        },
+        Case {
+            name: "Sun elevation above 90",
+            main: format!(
+                "{HEAD}{}",
+                sensor("s1", "optical", "sun_elevation_max_deg = 95.0\n")
+            ),
+            files: vec![],
+            kind: ScenarioErrorKind::SensorParameter,
+            at: vec![("main.toml", "sun_elevation_max_deg", "95.0")],
+        },
+        Case {
             name: "no sensors and no network",
             main: HEAD.to_owned(),
             files: vec![],
@@ -488,6 +646,39 @@ fn scenario_errors_point_to_the_offending_file_and_line() {
 }
 
 #[test]
+fn every_sensor_problem_is_labelled() {
+    let main = format!(
+        "{HEAD}{}",
+        sensor(
+            "s1",
+            "radar",
+            "max_range_km = -1.0\nazimuth_deg = [10.0, 10.0]\n"
+        )
+        .replace("latitude_deg = 1.0", "latitude_deg = 91.0")
+    );
+    let err = parse_with(&main, &[]).unwrap_err();
+    assert_eq!(err.kind(), ScenarioErrorKind::Latitude);
+    assert_eq!(
+        err.to_string(),
+        "sensor `s1`: latitude 91 deg is not within ±90; maximum range -1 km is not \
+         positive; azimuth sector (10, 10) deg has zero width"
+    );
+    let labels: Vec<(String, usize)> = miette::Diagnostic::labels(&err)
+        .unwrap()
+        .map(|l| (l.label().unwrap_or_default().to_owned(), l.offset()))
+        .collect();
+    let at = |token: &str| main.find(token).unwrap();
+    assert_eq!(
+        labels,
+        [
+            ("out of range".to_owned(), at("91.0")),
+            ("not positive".to_owned(), at("-1.0")),
+            ("zero width".to_owned(), at("[10.0") + 1),
+        ]
+    );
+}
+
+#[test]
 fn duplicate_id_across_a_network_and_the_scenario_names_both_files() {
     let path = fixture("duplicate-across-files.toml");
     let err = scenario::load(&path).unwrap_err();
@@ -521,4 +712,39 @@ fn missing_scenario_file_is_a_read_error() {
     let err = scenario::load(&fixture("does-not-exist.toml")).unwrap_err();
     assert_eq!(err.kind(), ScenarioErrorKind::Read);
     assert!(render(&err).contains("does-not-exist.toml"));
+}
+
+/// The first TOML code block of `doc` (relative to the repository root)
+/// that holds a whole scenario.
+fn documented_scenario(doc: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(doc);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{doc}: {e}"));
+    text.split("```toml\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .find(|block| block.contains("schema_version = 1") && block.contains("[[sensor]]"))
+        .unwrap_or_else(|| panic!("no scenario example in {doc}"))
+        .to_owned()
+}
+
+#[test]
+fn documented_scenario_examples_pass_the_check() {
+    // As if the example were a file in assets/scenarios/, next to the
+    // bundled examples, so its include finds the public network.
+    let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/example.toml");
+    let read = |path: &Path| std::fs::read_to_string(path);
+    for doc in ["docs/spec.md", "docs/usage/run.md"] {
+        let example = documented_scenario(doc);
+        let loaded = scenario::parse(&example, &at, &read)
+            .unwrap_or_else(|err| panic!("{doc}:\n{}", render(&err)));
+        assert!(
+            loaded.sensors.iter().any(|s| s.id.0 == "exmouth-radar"),
+            "{doc}"
+        );
+    }
+    // The spec's exclude names a sensor of the public network.
+    let spec = scenario::parse(&documented_scenario("docs/spec.md"), &at, &read).unwrap();
+    assert!(!ids(&spec).contains(&"fylingdales-uewr"));
 }

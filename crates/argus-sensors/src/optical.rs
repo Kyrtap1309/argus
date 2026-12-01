@@ -21,8 +21,8 @@ pub struct Optical {
 
 impl Optical {
     /// The default darkness limit: the end of nautical twilight, the Sun
-    /// 12° below the horizon.
-    pub const DEFAULT_SUN_ELEVATION_MAX: Deg = Deg(-12.0);
+    /// 12° below the horizon ([`argus_core::scenario::DEFAULT_SUN_ELEVATION_MAX`]).
+    pub const DEFAULT_SUN_ELEVATION_MAX: Deg = argus_core::scenario::DEFAULT_SUN_ELEVATION_MAX;
 
     /// An optical sensor at `site`, with the station position from
     /// [`Environment::site_itrf`]. It observes while the Sun's elevation at
@@ -70,16 +70,15 @@ impl Optical {
         field: FieldOfRegard,
         sun_elevation_max: Deg,
     ) -> Result<Self, SensorError> {
-        if !(-90.0..=90.0).contains(&sun_elevation_max.0) {
-            return Err(SensorError::InvalidParameter {
-                sensor: id,
-                message: format!(
-                    "maximum Sun elevation {} deg is not within ±90",
-                    sun_elevation_max.0
-                ),
-            });
-        }
-        let geometry = Geometry::new(id, site, station, min_elevation, max_range, field)?;
+        let geometry = Geometry::new(
+            id,
+            site,
+            station,
+            min_elevation,
+            max_range,
+            field,
+            Some(sun_elevation_max),
+        )?;
         Ok(Self {
             geometry,
             sun_elevation_max,

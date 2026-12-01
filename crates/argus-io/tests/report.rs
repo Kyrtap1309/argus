@@ -13,7 +13,7 @@ use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
 use argus_io::report::{Report, render, render_compare, write_compare_report, write_report};
 use argus_io::run::{RunInfo, Timings, write_run};
-use argus_io::scenario::{self, Scenario};
+use argus_io::scenario::{self, Scenario, TruthModel};
 use argus_metrics::{Metrics, compare, compute};
 
 fn scenario() -> Scenario {
@@ -55,7 +55,7 @@ fn object(norad: u64, class: OrbitClass) -> ObjectRecord {
     }
 }
 
-/// LEO with revisit gaps, MEO seen once, HEO never seen.
+/// LEO with gaps between passes, MEO seen once, HEO never seen.
 fn data() -> RunData {
     let start = scenario().start;
     let mut passes = vec![
@@ -115,9 +115,13 @@ fn report_shows_header_and_human_values() {
         assert!(text.contains("sample.json"));
         assert!(text.contains(&"ab".repeat(32)));
         assert!(text.contains("0.1.0"));
-        // LEO: gaps of 3200 s and 5000 s; seen share 2 of 3 objects.
-        assert!(text.contains("53 min 20 s"), "median missing");
-        assert!(text.contains("1 h 23 min 20 s"), "max missing");
+        // LEO: gaps of 3200 s and 5000 s between passes, then 120 300 s
+        // to the end; seen share 2 of 3 objects.
+        assert!(text.contains("1 d 09 h 25 min 00 s"), "max gap missing");
+        assert!(
+            text.contains("1 h 23 min 20 s"),
+            "longest gap between passes missing"
+        );
         assert!(text.contains("66.7 %"), "seen share missing");
         assert!(!text.contains("NaN"));
     }
@@ -311,4 +315,96 @@ fn write_run_removes_stale_reports() {
     }
     assert!(dir.path().join("run.json").is_file());
     no_temp_files(dir.path());
+}
+
+#[test]
+fn compare_shows_null_and_a_dash_for_a_sensor_missing_from_one_run() {
+    let a = metrics();
+    let mut extra = data();
+    extra.sensors.push(SensorRecord {
+        id: SensorId("second".to_owned()),
+        kind: "optical".to_owned(),
+        latitude: Deg(-10.0),
+        longitude: Deg(20.0),
+        altitude: Km(0.1),
+    });
+    let b = compute(&extra);
+    let comparison = compare(&a, &b);
+    let json: serde_json::Value = serde_json::to_value(&comparison).unwrap();
+    let row = json["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["metric"] == "sensor.second.passes")
+        .unwrap();
+    assert!(row["a"].is_null(), "{row}");
+    assert_eq!(row["b"], 0.0);
+    assert!(
+        row["delta"].is_null() && row["delta_pct"].is_null(),
+        "{row}"
+    );
+    let report = render_compare((&info(), &a), (&info(), &b));
+    assert!(
+        report.markdown.contains("| second | — | 0 | — | — |"),
+        "{}",
+        report.markdown
+    );
+    assert!(report.html.contains(
+        "<th scope=\"row\">second</th><td class=\"num\">—</td>\
+         <td class=\"num\">0</td><td class=\"num\">—</td><td class=\"num\">—</td>"
+    ));
+}
+
+/// A change to run B's inputs.
+type Change = fn(&mut RunInfo);
+
+#[test]
+fn compare_warns_on_truth_population_data_and_version() {
+    let m = metrics();
+    let a = info();
+    let cases: [(&str, Change); 4] = [
+        ("truth models differ", |b| {
+            b.scenario.truth = match b.scenario.truth {
+                TruthModel::Numerical => TruthModel::Sgp4,
+                TruthModel::Sgp4 => TruthModel::Numerical,
+            };
+        }),
+        ("population filters differ", |b| {
+            b.scenario.population.limit = Some(10);
+            b.scenario.population.classes = Some(vec![OrbitClass::Leo, OrbitClass::Geo]);
+        }),
+        ("data files differ", |b| {
+            b.data_files = vec![("de440s.bsp".to_owned(), "ef".repeat(32))];
+        }),
+        ("Argus versions differ", |b| {
+            b.argus_version = "0.2.0".to_owned();
+        }),
+    ];
+    for (expected, change) in cases {
+        let mut b = a.clone();
+        change(&mut b);
+        let report = render_compare((&a, &m), (&b, &m));
+        assert_eq!(
+            report.warnings.len(),
+            1,
+            "{expected}: {:?}",
+            report.warnings
+        );
+        assert!(
+            report.warnings[0].contains(expected),
+            "{expected}: {:?}",
+            report.warnings
+        );
+        assert!(report.html.contains(expected));
+    }
+    let mut b = a.clone();
+    b.scenario.population.limit = Some(10);
+    b.scenario.population.classes = Some(vec![OrbitClass::Leo, OrbitClass::Geo]);
+    let report = render_compare((&a, &m), (&b, &m));
+    assert!(
+        report.warnings[0]
+            .contains("A simulates every object, B simulates classes LEO, GEO; at most 10 objects"),
+        "{:?}",
+        report.warnings
+    );
 }

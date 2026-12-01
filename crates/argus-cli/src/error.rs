@@ -156,6 +156,9 @@ impl Diagnostic for CliError {
                 restore the original file, or update the scenario's `sha256`"
                 .to_owned(),
             Self::OutExists(_) => "choose another `--out`, or pass `--force`".to_owned(),
+            Self::NotRunDir(_) => "if it is left over from a failed run, delete it; otherwise \
+                choose another `--out`"
+                .to_owned(),
             Self::OutContainsCwd(_) => "run from outside it, or pass a path that does not \
                 contain the current directory"
                 .to_owned(),

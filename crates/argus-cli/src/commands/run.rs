@@ -9,7 +9,10 @@ use argus_core::Epoch;
 use argus_core::run::RunData;
 use argus_io::catalog::Catalog;
 use argus_io::data::{Manifest, locate, sha256_file};
-use argus_io::run::{RUN_JSON, RunInfo, Timings, write_run};
+use argus_io::run::{
+    METRICS_JSON, OBJECTS_PARQUET, PASSES_PARQUET, REPORT_HTML, REPORT_MD, RUN_JSON, RunInfo,
+    TIMINGS_JSON, Timings, write_run,
+};
 use argus_io::scenario::{CatalogRef, Scenario};
 use clap::Args;
 
@@ -29,8 +32,8 @@ pub(crate) struct RunArgs {
     /// The scenario file (TOML).
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// The run directory to create [default:
-    /// `runs/<scenario name>-<UTC start of execution, YYYYMMDDTHHMMSSZ>`].
+    /// The run directory to create (default:
+    /// `runs/<scenario name>-<UTC start of execution, YYYYMMDDTHHMMSSZ>`).
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// The number of worker threads [default: one per CPU]. The results do
@@ -72,9 +75,9 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
         .collect::<Result<Vec<_>, CliError>>()?;
     if !global.quiet {
         eprintln!(
-            "scenario {}: {} sensors, {}; catalog {catalog_file}",
+            "scenario {}: {}, {}; catalog {catalog_file}",
             scenario.name,
-            scenario.sensors.len(),
+            super::scenario::sensor_count(&scenario),
             super::scenario::period(&scenario)
         );
     }
@@ -226,8 +229,22 @@ fn check_out(dir: &Path, force: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Whether `dir` is a real directory (not a symbolic link) that is empty or
-/// holds a `run.json`.
+/// The files a run directory can hold, as `write_run` and the reports
+/// write them.
+const RUN_FILES: [&str; 7] = [
+    RUN_JSON,
+    OBJECTS_PARQUET,
+    PASSES_PARQUET,
+    TIMINGS_JSON,
+    METRICS_JSON,
+    REPORT_MD,
+    REPORT_HTML,
+];
+
+/// Whether `dir` is a real directory (not a symbolic link) that is empty,
+/// holds a `run.json`, or holds only what a failed run leaves behind:
+/// plain files named as run files or as their temporary files
+/// (`.<run file>.<digits>.tmp`).
 fn replaceable(dir: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return false;
@@ -235,8 +252,32 @@ fn replaceable(dir: &Path) -> bool {
     if !meta.is_dir() {
         return false;
     }
-    let empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
-    empty || dir.join(RUN_JSON).is_file()
+    if dir.join(RUN_JSON).is_file() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        entry.is_ok_and(|entry| {
+            entry.file_type().is_ok_and(|t| t.is_file())
+                && entry.file_name().to_str().is_some_and(is_run_file)
+        })
+    })
+}
+
+/// Whether `name` is a run file or the temporary file of one.
+fn is_run_file(name: &str) -> bool {
+    RUN_FILES.contains(&name)
+        || name
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .and_then(|rest| rest.rsplit_once('.'))
+            .is_some_and(|(file, pid)| {
+                RUN_FILES.contains(&file)
+                    && !pid.is_empty()
+                    && pid.bytes().all(|b| b.is_ascii_digit())
+            })
 }
 
 /// Removes `dir` before the new run is written, if `--force` allows it.
@@ -338,6 +379,24 @@ mod tests {
         std::fs::write(dir.path().join(RUN_JSON), "{}").unwrap();
         assert!(replaceable(dir.path()));
         assert!(!replaceable(&dir.path().join("marker")));
+        // What a failed run leaves: run files and their temporary files.
+        let failed = tempfile::tempdir().unwrap();
+        for name in ["objects.parquet", ".passes.parquet.4242.tmp"] {
+            std::fs::write(failed.path().join(name), "").unwrap();
+        }
+        assert!(replaceable(failed.path()));
+        std::fs::create_dir(failed.path().join("timings.json")).unwrap();
+        assert!(!replaceable(failed.path()), "a directory is not a run file");
+        for name in [
+            ".objects.parquet.tmp",
+            ".objects.parquet.12a.tmp",
+            ".other.json.1.tmp",
+            "objects.parquet.1.tmp",
+            "notes.txt",
+        ] {
+            assert!(!is_run_file(name), "{name}");
+        }
+        assert!(is_run_file(".run.json.7.tmp"));
         assert!(check_out(&dir.path().join("absent"), false).is_ok());
         assert!(matches!(
             check_out(dir.path(), false),

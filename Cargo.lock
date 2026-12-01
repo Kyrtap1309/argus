@@ -195,6 +195,7 @@ dependencies = [
  "approx",
  "hifitime",
  "nalgebra",
+ "thiserror",
 ]
 
 [[package]]
@@ -207,6 +208,7 @@ dependencies = [
  "argus-sensors",
  "rayon",
  "sgp4",
+ "tempfile",
  "thiserror",
 ]
 
@@ -239,6 +241,7 @@ name = "argus-metrics"
 version = "0.1.0"
 dependencies = [
  "argus-core",
+ "proptest",
  "serde",
  "serde_json",
 ]

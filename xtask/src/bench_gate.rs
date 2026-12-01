@@ -762,8 +762,8 @@ mod tests {
         assert_eq!(full.population, PopulationFilter::default());
         assert_eq!(full.catalog, CatalogRef::Sample);
         assert_eq!(
-            Ok(full.sha256.clone()),
-            argus_io::scenario::canonical_sha256(&full)
+            Some(full.sha256.clone()),
+            argus_io::scenario::canonical_sha256(&full).ok()
         );
 
         let snapshot = CatalogRef::Snapshot {
@@ -781,8 +781,8 @@ mod tests {
         assert_eq!(quick.catalog, snapshot);
         assert_ne!(quick.sha256, full.sha256);
         assert_eq!(
-            Ok(quick.sha256.clone()),
-            argus_io::scenario::canonical_sha256(&quick)
+            Some(quick.sha256.clone()),
+            argus_io::scenario::canonical_sha256(&quick).ok()
         );
     }
 

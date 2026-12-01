@@ -23,7 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub(crate) use argus_core::scenario::defaults;
 pub use argus_core::scenario::{
     CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineSettings, PopulationFilter, Scenario, SensorKind,
-    SensorSpec, TruthModel,
+    SensorSpec, SensorSpecProblem, TruthModel,
 };
 pub use error::{ScenarioError, ScenarioErrorKind};
 
@@ -34,15 +34,28 @@ pub const SCHEMA_VERSION: i64 = 1;
 /// sensors sorted by id), lowercase hex. A scenario built in code sets its
 /// `sha256` to this.
 ///
+/// Every `-0.0` in it is written as `0.0`, so the sign of a zero does not
+/// change the hash.
+///
 /// # Errors
 ///
-/// If the start time is out of the range of a file time (`i64` TAI
-/// nanoseconds since J1900, about 1608 to 2192).
-pub fn canonical_sha256(scenario: &Scenario) -> Result<String, StartOutOfRange> {
+/// [`ScenarioHashError::Start`] if the start time is out of the range of a
+/// file time (`i64` TAI nanoseconds since J1900, about 1608 to 2192).
+pub fn canonical_sha256(scenario: &Scenario) -> Result<String, ScenarioHashError> {
     let wire = wire::Scenario::from_scenario(scenario, false)?;
-    // Plain structs of numbers and strings always serialise.
-    let bytes = serde_json::to_vec(&wire).unwrap_or_default();
+    let bytes = serde_json::to_vec(&wire)?;
     Ok(crate::data::sha256_bytes(&bytes))
+}
+
+/// Why a scenario's canonical hash cannot be computed.
+#[derive(Debug, thiserror::Error)]
+pub enum ScenarioHashError {
+    /// The start time does not fit a file time.
+    #[error(transparent)]
+    Start(#[from] StartOutOfRange),
+    /// The canonical JSON could not be produced.
+    #[error("the scenario cannot be written as JSON")]
+    Json(#[from] serde_json::Error),
 }
 
 /// Serialises `scenario` in its JSON form: the canonical form its hash is
@@ -285,6 +298,12 @@ mod wire {
         source: Option<String>,
     }
 
+    /// `x` with a negative zero made positive, so that `-0.0` and `0.0`
+    /// (equal values) give the same JSON and the same hash.
+    fn zero(x: f64) -> f64 {
+        if x == 0.0 { 0.0 } else { x }
+    }
+
     impl Scenario {
         /// The wire form of `s`, with its hash if `with_hash`. Sensors are
         /// sorted by id and the population lists sorted and deduplicated,
@@ -299,14 +318,14 @@ mod wire {
                 .map(|sensor| Sensor {
                     id: sensor.id.0.clone(),
                     kind: sensor.kind.into(),
-                    latitude_deg: sensor.latitude.0,
-                    longitude_deg: sensor.longitude.0,
-                    altitude_km: sensor.altitude.0,
-                    min_elevation_deg: sensor.min_elevation.0,
-                    max_range_km: sensor.max_range.map(|r| r.0),
-                    azimuth_deg: sensor.azimuth.map(|(a, b)| [a.0, b.0]),
-                    elevation_deg: sensor.elevation.map(|(a, b)| [a.0, b.0]),
-                    sun_elevation_max_deg: sensor.sun_elevation_max.map(|e| e.0),
+                    latitude_deg: zero(sensor.latitude.0),
+                    longitude_deg: zero(sensor.longitude.0),
+                    altitude_km: zero(sensor.altitude.0),
+                    min_elevation_deg: zero(sensor.min_elevation.0),
+                    max_range_km: sensor.max_range.map(|r| zero(r.0)),
+                    azimuth_deg: sensor.azimuth.map(|(a, b)| [zero(a.0), zero(b.0)]),
+                    elevation_deg: sensor.elevation.map(|(a, b)| [zero(a.0), zero(b.0)]),
+                    sun_elevation_max_deg: sensor.sun_elevation_max.map(|e| zero(e.0)),
                     source: sensor.source.clone(),
                 })
                 .collect();
@@ -315,7 +334,7 @@ mod wire {
                 name: s.name.clone(),
                 seed: s.seed,
                 start_tai_ns: tai_ns(s.start)?,
-                duration_s: s.duration.0,
+                duration_s: zero(s.duration.0),
                 catalog: (&s.catalog).into(),
                 population: Population {
                     classes: s.population.classes.as_ref().map(|classes| {
@@ -334,10 +353,10 @@ mod wire {
                 },
                 truth: s.truth.into(),
                 engine: Engine {
-                    window_s: s.engine.window.0,
-                    step_leo_s: s.engine.step_leo.0,
-                    step_meo_s: s.engine.step_meo.0,
-                    step_geo_s: s.engine.step_geo.0,
+                    window_s: zero(s.engine.window.0),
+                    step_leo_s: zero(s.engine.step_leo.0),
+                    step_meo_s: zero(s.engine.step_meo.0),
+                    step_geo_s: zero(s.engine.step_geo.0),
                     peak_search: s.engine.peak_search,
                 },
                 sensors,

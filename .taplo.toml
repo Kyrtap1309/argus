@@ -1,4 +1,6 @@
 exclude = [
+  # Build output, including files the tests write there.
+  "target/**",
   # Vendored data is kept byte-for-byte as upstream ships it.
   "crates/argus-astro/tests/data/**",
   # Deliberately unformatted for `hash_ignores_formatting`.

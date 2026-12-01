@@ -1,4 +1,5 @@
-//! Metrics over run records: coverage, revisit and later catalog quality.
+//! Metrics over run records: coverage, gaps between passes and later
+//! catalog quality.
 //!
 //! [`compute`] turns a finished run's [`RunData`] into [`Metrics`];
 //! [`compare`] lines two of them up row by row. Times are handled as
@@ -11,7 +12,7 @@
 
 mod compare;
 mod coverage;
-mod revisit;
+mod gaps;
 mod sensors;
 
 use std::collections::BTreeMap;
@@ -22,7 +23,7 @@ use serde::Serialize;
 
 pub use compare::{CompareRow, Comparison, compare};
 pub use coverage::ClassMetrics;
-pub use revisit::Distribution;
+pub use gaps::GapLengths;
 pub use sensors::SensorMetrics;
 
 /// The metrics of one run.

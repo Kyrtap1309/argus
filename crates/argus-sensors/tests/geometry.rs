@@ -300,6 +300,24 @@ fn invalid_sensor_parameters_are_errors() {
         },
     );
     assert!(matches!(sector, Err(SensorError::InvalidParameter { .. })));
+    let zero_width = Radar::with_station(
+        id("r"),
+        site(0.0, 0.0, 0.0),
+        equator_station(0.0),
+        Deg(5.0),
+        Km(3000.0),
+        FieldOfRegard {
+            azimuth: Some((Deg(90.0), Deg(90.0))),
+            elevation: (Deg(-90.0), Deg(90.0)),
+        },
+    );
+    match zero_width {
+        Err(SensorError::InvalidParameter { sensor, message }) => {
+            assert_eq!(sensor, id("r"));
+            assert_eq!(message, "azimuth sector (90, 90) deg has zero width");
+        }
+        other => panic!("{other:?}"),
+    }
     let optical = Optical::with_station(
         id("o"),
         site(0.0, 0.0, 0.0),

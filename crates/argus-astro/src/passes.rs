@@ -17,6 +17,22 @@
 //!
 //! Everything here is a pure function of the samples, so the search is
 //! testable without data and deterministic.
+//!
+//! # Limits
+//!
+//! The search only looks at what the two ends of a sample interval show:
+//!
+//! - a visibility change is found only where the two ends differ, so an
+//!   interval visible (or not) at both ends with a short gap (or pass)
+//!   inside it is taken as wholly visible (or not), unless the peak search
+//!   below catches it;
+//! - the peak search triggers only on the elevation rate (rising at `a`,
+//!   falling at `b`). A pass hidden between samples by the range limit, an
+//!   azimuth-sector edge, an elevation ceiling or the lighting of an
+//!   optical sensor is not looked for (ADR 0013 measures how many are
+//!   missed);
+//! - boundaries are accurate to the tolerance (1 s by default, never below
+//!   1 ms) of the interpolant, not of a new propagation.
 
 use argus_core::frame::{Gcrf, Itrf};
 use argus_core::id::NoradId;
@@ -734,10 +750,19 @@ fn sensor_index(j: usize) -> SensorIndex {
     SensorIndex(u16::try_from(j).unwrap_or(u16::MAX))
 }
 
+/// The smallest boundary tolerance (s). Times here are seconds from the
+/// window start, at most a day or so; below about 1e-11 s a bracket could
+/// stop shrinking at the spacing of `f64` values and the loops would never
+/// end. [`crate::EngineConfig::validate`] rejects anything below this, and
+/// [`bisect`] and [`golden`] clamp to it as well.
+pub(crate) const MIN_TOLERANCE_S: f64 = 1e-3;
+
 /// Bisects `[lo, hi]`, where `sees` is `visible_lo` at `lo` and the
-/// opposite at `hi`, until the bracket is at most `tol` wide, and returns
-/// the end of the bracket where `sees` is true.
+/// opposite at `hi`, until the bracket is at most `tol` (at least
+/// [`MIN_TOLERANCE_S`]) wide, and returns the end of the bracket where
+/// `sees` is true.
 fn bisect(mut lo: f64, mut hi: f64, visible_lo: bool, tol: f64, sees: impl Fn(f64) -> bool) -> f64 {
+    let tol = tol.max(MIN_TOLERANCE_S);
     while hi - lo > tol {
         let mid = f64::midpoint(lo, hi);
         if sees(mid) == visible_lo {
@@ -753,8 +778,8 @@ fn bisect(mut lo: f64, mut hi: f64, visible_lo: bool, tol: f64, sees: impl Fn(f6
 const INV_PHI: f64 = 0.618_033_988_749_894_9;
 
 /// Golden-section search for the maximum of `key(eval(t))` on `[lo, hi]`,
-/// until the bracket is at most `tol` wide. Returns the best point
-/// evaluated.
+/// until the bracket is at most `tol` (at least [`MIN_TOLERANCE_S`]) wide.
+/// Returns the best point evaluated.
 fn golden<T>(
     mut lo: f64,
     mut hi: f64,
@@ -762,6 +787,7 @@ fn golden<T>(
     eval: impl Fn(f64) -> T,
     key: impl Fn(&T) -> f64,
 ) -> (f64, T) {
+    let tol = tol.max(MIN_TOLERANCE_S);
     let mut c = hi - INV_PHI * (hi - lo);
     let mut d = lo + INV_PHI * (hi - lo);
     let (mut fc, mut fd) = (eval(c), eval(d));

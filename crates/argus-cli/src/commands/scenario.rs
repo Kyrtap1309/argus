@@ -21,7 +21,7 @@ pub(crate) struct ScenarioArgs {
 enum ScenarioCommand {
     /// Check a scenario file and the network files it includes.
     ///
-    /// Prints `ok: <name>, <n> sensors, <start> to <end>`, or the problem
+    /// Prints `ok: <name>, <n> sensor(s), <start> to <end>`, or the problem
     /// located in the offending file. Needs no data directory.
     #[command(after_help = "Example:
   argus scenario check assets/scenarios/baseline.toml")]
@@ -44,14 +44,22 @@ pub(crate) fn run(args: &ScenarioArgs) -> Result<ExitCode, CliError> {
             let scenario = argus_io::scenario::load(file)?;
             let mut out = Out::new();
             out.line(format_args!(
-                "ok: {}, {} sensors, {}",
+                "ok: {}, {}, {}",
                 scenario.name,
-                scenario.sensors.len(),
+                sensor_count(&scenario),
                 period(&scenario)
             ))?;
             out.flush()?;
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+/// The number of sensors with its noun: `1 sensor`, `12 sensors`.
+pub(crate) fn sensor_count(scenario: &Scenario) -> String {
+    match scenario.sensors.len() {
+        1 => "1 sensor".to_owned(),
+        n => format!("{n} sensors"),
     }
 }
 

@@ -76,6 +76,11 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 - **Performance gate (M1a):** truth propagation plus visibility for the
   Space-Track population topped up to 40k, on 8 and 20 threads. Met with
   the numerical truth model: 42 s on 8 threads (ADR 0016).
+- **Performance gate (M1b):** the full run as `argus run` does it
+  (population initialisation, the engine with pass bisection and the peak
+  search, the run files, the metrics and the report) over the same
+  population, the 20-radar test network and 7 days: 120.8 s on 8 threads,
+  about 20 % of the §5 budget (ADR 0016).
 
 ### 2.4 Orbit determination
 
@@ -101,7 +106,7 @@ optics), white noise, constant per-sensor biases, tropospheric refraction.
 | Crate | Responsibility | May depend on |
 |---|---|---|
 | `argus-core` | domain types, time and units, traits (`Sensor`, `Propagator`, `Estimator`, `Tasker`), replay format types | — (no I/O, no GUI) |
-| `argus-metrics` | metrics over run records (coverage, revisit; later catalog quality) | core |
+| `argus-metrics` | metrics over run records (coverage, gaps between passes; later catalog quality) | core |
 | `argus-astro` | adapters over ANISE, hifitime, sgp4; force models; propagator | core |
 | `argus-sensors` | radar and optical models, detection, noise, biases | core, astro |
 | `argus-catalog` | IOD, batch LS, UKF/EKF, association, tasking, object life cycle | core, astro |
@@ -132,18 +137,18 @@ TOML with a mandatory `schema_version`, deserialised with serde and
 validated with `miette` diagnostics that point to the offending line and
 column.
 
-Format v1:
+Format v1 (the example passes `argus scenario check`; a test checks it):
 
 ```toml
 schema_version = 1
 name = "baseline"
 seed = 42
 start = "2026-12-01T00:00:00 UTC"   # hifitime Epoch::from_str
-duration = "7d"                      # humantime, no space: "36h", "20s"
+duration = "7d"                      # a whole number and a unit s, m, h or d, no space: "36h", "20s"
 
 [catalog]
 snapshot = "sample"                  # or a snapshot file name in the data directory
-sha256 = "…"                         # optional, verified when given
+# sha256 = "…"                       # snapshot files only; verified when given
 
 [population]                         # optional
 classes = ["LEO", "GEO"]
@@ -158,34 +163,43 @@ window = "1h"
 step = { leo = "20s", meo = "120s", geo = "600s" }
 peak_search = true
 
-[network]
+[network]                            # optional
 include = ["../networks/public.toml"]   # relative to the including file
-exclude = ["fylingdales"]
+exclude = ["fylingdales-uewr"]          # ids of included sensors
 
-[[sensor]]
+[[sensor]]                           # optional; any number
 id = "exmouth-radar"
 kind = "radar"                       # or "optical"
-latitude_deg = -21.82
-longitude_deg = 114.17
+latitude_deg = -21.82                # within ±90
+longitude_deg = 114.17               # east, within -180 to 360
 altitude_km = 0.0
-min_elevation_deg = 5.0
-max_range_km = 5000.0
-azimuth_deg = [270.0, 90.0]          # optional sector, clockwise
-elevation_deg = [5.0, 90.0]          # optional band
-sun_elevation_max_deg = -12.0        # optical only; default -12
+min_elevation_deg = 5.0              # -5 to 90
+max_range_km = 5000.0                # optional, positive; no limit when absent
+azimuth_deg = [270.0, 90.0]          # optional sector, clockwise, bounds 0 to 360
+elevation_deg = [5.0, 90.0]          # optional band, bounds within ±90
+# sun_elevation_max_deg = -12.0      # optical only, within ±90; default -12
 source = "https://…"                 # optional attribution
 ```
 
 - A network file has only `schema_version = 1` and `[[sensor]]` entries.
   Nested includes are an error.
+- A scenario needs at least one sensor, from its networks or inline.
 - Sensor order: included sensors in include order, then `exclude`, then
   inline sensors. The resolved list is sorted by `id`, and a sensor's index
   is its position in it.
+- Sensor values are checked when the scenario is loaded, with the same
+  checks the sensor models apply: every number finite, latitude within
+  ±90°, longitude within −180° to 360°, elevation mask within −5° to 90°,
+  a positive range, sector bounds within 0° to 360° and a sector of
+  non-zero width, band bounds within ±90° and something visible between
+  the mask (or the band's lower bound) and the band's upper bound, a Sun
+  limit within ±90° and only on optical sensors.
 - Every table rejects unknown fields; errors carry spans in the right file.
 - The scenario hash (SHA-256 over the canonical JSON of the resolved
   scenario) ignores formatting and include layout.
 - Engine settings change output bytes, so they live in the scenario, which
-  is hashed, and not on the command line.
+  is hashed, and not on the command line. The pass-boundary tolerance is
+  fixed at 1 s (§3.6).
 
 ### 3.4 External data
 
@@ -213,8 +227,10 @@ flat and only passes are kept. Visibility is sampled on a coarse step per
 mean-motion band (LEO above 11.25 rev/day: 20 s; MEO: 120 s; GEO and above,
 at or below 1.1 rev/day: 600 s). These bands only pick the step and are
 independent of the ESA orbit classes used in reports. Between samples the
-state is interpolated by cubic Hermite, using position and velocity at both
-ends. Pass boundaries are refined by bisection to 1 s. Where neither end of
+state is interpolated by cubic Hermite in GCRF, using position and velocity
+at both ends, and rotated to ITRF with the Earth's rotation. Pass
+boundaries are refined by bisection to 1 s, a fixed tolerance that is not
+a scenario key. Where neither end of
 an interval is visible but the elevation rate rises at the start and falls
 at the end, a peak search (golden section for the elevation maximum) finds
 hidden passes that the samples miss (ADR 0013). A pass open at the end
@@ -226,20 +242,33 @@ Orbit classes follow the full ESA space environment report classification.
 ## 4. Outputs and metrics
 
 - Measurements: CCSDS TDM. Orbits: CCSDS OEM/OPM with covariance.
-- A run directory (ADR 0018): `run.json` (Argus version, scenario and
-  catalog hashes, seed; no timings), `objects.parquet`, `passes.parquet`,
-  `metrics.json`, `report.md`, `report.html` (inline SVG charts) and
-  `timings.json` (timings and hardware, the only non-deterministic file).
-  Parquet is pure Rust (`snap`), so it also builds for WASM. Replay files
-  for the GUI move to M2.
+- A run directory (ADR 0018): `run.json` (Argus version, the full
+  resolved scenario with its hash, the catalog and data-file hashes; no
+  timings; written last, as the mark of a complete run),
+  `objects.parquet`, `passes.parquet`, `metrics.json`, `report.md`,
+  `report.html` (inline SVG charts) and `timings.json` (timings and
+  hardware, the only non-deterministic file). The run format's Parquet
+  crate is pure Rust (`snap`) and builds for WASM; `argus-io` as a whole
+  does not yet, since data fetching links `ureq`, and M2 puts that behind
+  a feature. Replay files for the GUI move to M2.
 - A run report (HTML and Markdown) with:
-  - coverage and revisit time per orbital regime (LEO / MEO / GEO);
+  - coverage per ESA orbit class and for all objects: the share seen, the
+    share with fewer than two passes, the visible time, and the gaps
+    between passes (mean wait to the next pass, longest gap per object,
+    time spent in gaps over 1 h and 6 h, gap counts by length);
   - catalog completeness over time;
   - catalog position error against truth;
   - covariance realism (NEES);
   - discovery latency of new objects;
   - sensor utilisation;
   - false associations.
+- A comparison of two runs (`argus report A --compare B`): `comparison.json`
+  with each metric in A and B, the difference and the relative difference
+  (`null` where a run lacks the class or sensor), and a Markdown and HTML
+  report with the two runs' inputs, warnings where they differ (catalog,
+  period, engine settings, truth model, population filter, data files,
+  Argus version), the tables side by side and paired gap histograms. It
+  goes to `A/compare-<name of B>` unless `--out` says otherwise.
 
 ## 5. Performance targets
 
@@ -247,7 +276,11 @@ Measured by `cargo xtask bench-gate` (ADR 0016); the README shows the
 result for 8 and 20 threads.
 
 - Native: 30k catalogued + 10k synthetic objects, 20 sensors, 7 simulated
-  days in under ~10 minutes on 8 cores.
+  days in under ~10 minutes on 8 cores. Until the synthetic population
+  exists (M3), the gate stands in for it: the latest Space-Track snapshot
+  topped up to 40,000 objects with phase-shifted copies of real objects
+  (mean anomaly and RAAN offset, seed 42), and the 20 fictitious radars of
+  the test network (`assets/networks/test.toml`).
 - GUI: 60 FPS while displaying 40k objects (instanced rendering).
 
 ## 6. GUI
@@ -287,7 +320,7 @@ Every milestone ends in a complete, demonstrable release.
 |---|---|
 | M0 | workspace skeleton, CI (tests, clippy, fmt, deny, dependency rule), mdBook, first ADRs |
 | M1a | data manifest and fetch, catalog snapshots (CelesTrak, Space-Track), time and frames, SGP4 and numerical propagation, `argus propagate`, performance gate |
-| M1b | discrete-event engine, geometric sensors and public/test networks, `argus run`, `report [--compare]`, `scenario check`, coverage and revisit report |
+| M1b | discrete-event engine, geometric sensors and public/test networks, `argus run`, `report [--compare]`, `scenario check`, coverage and gap report |
 | M2 | Bevy 3D player, WASM demo on GitHub Pages |
 | M3 | detection physics, noise and biases, measurements, CCSDS TDM, synthetic population |
 | M4 | IOD, batch LS, UKF/EKF, OEM with covariance, error and NEES metrics |

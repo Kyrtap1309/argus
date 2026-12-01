@@ -12,14 +12,31 @@ at a given time.
 
 ## Decision
 
+As amended below; the amendments keep the history.
+
 - Propagate all objects in lockstep over time windows (~1 h); compute
-  visibility per window and keep only passes.
-- Sample visibility on a coarse step per regime (LEO 20 s, MEO 120 s, GEO
-  and above 600 s; LEO 40 s after the 2026-11-30 measurement amendment,
-  back to 20 s after the 2026-12-01 public-network amendment),
-  configurable in the scenario, and refine boundaries by bisection to 1 s.
-- M1b adds a test that measures how many short LEO passes the 20 s step
-  misses compared with a 1 s step, and records the result here.
+  visibility per window and keep only passes. A pass open at the end of a
+  window carries into the next, so passes are not split at window edges.
+- Sample visibility on a coarse step chosen by mean-motion band: LEO above
+  11.25 rev/day 20 s, GEO and above at or below 1.1 rev/day 600 s, MEO in
+  between 120 s. The bands only pick the step and are independent of the
+  ESA orbit classes used in reports.
+- Between samples, interpolate the state by cubic Hermite **in GCRF**,
+  from position and velocity at both ends, and rotate it to ITRF with the
+  GCRF→ITRF rotation at the earlier sample turned about the Earth's
+  rotation axis at the Earth's rotation rate. Pass
+  boundaries are refined by bisection on that interpolant, not by new
+  propagation, to a fixed tolerance of 1 s.
+- A peak search finds passes hidden between samples: on an interval where
+  neither end is visible but the elevation rate rises at the start and
+  falls at the end, a golden-section search finds the elevation maximum.
+- The window, the per-band steps and `peak_search` are the scenario's
+  `[engine]` keys (spec §3.3); they change output bytes, so they are
+  hashed with the scenario and are not command-line options. The boundary
+  tolerance is not a scenario key: it is fixed at 1 s.
+- The LEO step was 20 s at first, became 40 s after the 2026-11-30
+  measurement and went back to 20 s after the 2026-12-01 re-measurement
+  with the public network (amendments below).
 
 ## Consequences
 
@@ -58,8 +75,8 @@ at a given time.
   - Window, per-band steps and `peak_search` live in the scenario `[engine]`
     section, not on the command line. They change output bytes, so they are
     hashed with the scenario (spec §3.3). Defaults: window 1 h, steps LEO
-    20 s, MEO 120 s, GEO 600 s, boundary tolerance 1 s.
-  - The measurement of missed short LEO passes is still due (M1b, Task 5).
+    20 s, MEO 120 s, GEO 600 s. The boundary tolerance, 1 s, is fixed in
+    the engine and is not an `[engine]` key.
 - 2026-11-30: passes missed by coarse sampling, measured.
   - `cargo run --release -p xtask -- pass-loss` runs one LEO population
     (mean motion above 11.25 rev/day, the first N by NORAD id) for 24 h
@@ -72,7 +89,11 @@ at a given time.
     pass of the same object and sensor that overlaps it or is within the
     1 s boundary tolerance of it:
     with strict overlap, six grazing passes (0 s long, peak 10.00°) that
-    B and R both find, placed under 1 s apart, counted as misses.
+    B and R both find, placed under 1 s apart, counted as misses. The
+    matching is not one-to-one: a pass of R counts as found if any pass of
+    the configuration matches it, and one pass may match several (two
+    short passes of R that the configuration finds as one long pass both
+    count as found). "Missed" is the number of passes of R with no match.
   - Catalog `catalog-spacetrack-20261129T2143Z.json`, SHA-256
     `50bc2afd7470b923d2b82f2e50347d987e0ce04a6d6fcaff665af80addfca567`.
     Intel Core i5-14600K, 20 rayon threads, WSL2 with ~11 GB, release

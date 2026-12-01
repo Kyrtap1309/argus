@@ -150,6 +150,18 @@ fn scenario_check_accepts_bundled_examples() {
 }
 
 #[test]
+fn scenario_check_says_one_sensor() {
+    let dir = temp();
+    let path = tiny_scenario(dir.path(), "snapshot = \"sample\"");
+    argus()
+        .args(["scenario", "check"])
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(contains("ok: tiny, 1 sensor, "));
+}
+
+#[test]
 fn scenario_check_reports_located_error() {
     let dir = temp();
     let path = dir.path().join("broken-scenario.toml");
@@ -232,6 +244,41 @@ fn force_refuses_non_run_directory() {
             out.display()
         )));
     assert_eq!(fs::read(out.join("marker")).expect("marker kept"), b"keep");
+}
+
+#[test]
+fn force_replaces_what_a_failed_run_left() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let dir = temp();
+    let scenario = tiny_scenario(dir.path(), "snapshot = \"sample\"");
+    let out = dir.path().join("failed");
+    fs::create_dir(&out).expect("writable temp dir");
+    // A run that failed before writing run.json, with a temporary file of
+    // the write in progress.
+    for name in ["objects.parquet", ".passes.parquet.12345.tmp"] {
+        fs::write(out.join(name), "partial").expect("writable temp dir");
+    }
+    run_ok(&data, &scenario, &out, &["--force"]);
+    assert!(out.join("run.json").is_file());
+    assert!(!out.join(".passes.parquet.12345.tmp").exists());
+
+    // Anything else in it still makes it not a run directory.
+    let other = dir.path().join("other");
+    fs::create_dir(&other).expect("writable temp dir");
+    fs::write(other.join("objects.parquet"), "partial").expect("writable temp dir");
+    fs::write(other.join("notes.txt"), "keep").expect("writable temp dir");
+    argus()
+        .arg("run")
+        .arg(&scenario)
+        .arg("--out")
+        .arg(&other)
+        .arg("--force")
+        .assert()
+        .code(1)
+        .stderr(contains("if it is left over from a failed run, delete it"));
+    assert!(other.join("notes.txt").is_file());
 }
 
 #[test]
@@ -430,6 +477,28 @@ fn compare_runs_end_to_end() {
     assert!(out.join("comparison.json").exists());
     assert!(!out.join("metrics.json").exists());
 
+    // One more radar only adds passes, so no gap metric gets worse.
+    let metrics = |dir: &Path| {
+        let (_, data) = argus_io::run::read_run(dir).expect("readable run");
+        argus_metrics::compute(&data)
+    };
+    let (base, more) = (metrics(baseline), metrics(&plus));
+    for (scope, b, p) in [
+        ("all", &base.all, &more.all),
+        ("LEO", &base.by_class["LEO"], &more.by_class["LEO"]),
+    ] {
+        assert!(p.mean_wait_s <= b.mean_wait_s, "{scope} mean wait");
+        assert!(p.max_gap_median_s <= b.max_gap_median_s, "{scope} max gap");
+        assert!(p.max_gap_p95_s <= b.max_gap_p95_s, "{scope} max gap p95");
+        for ((t, x), (_, y)) in b.gap_over_share.iter().zip(&p.gap_over_share) {
+            assert!(y <= x, "{scope} time in gaps over {t} s");
+        }
+    }
+    assert!(
+        more.all.mean_wait_s < base.all.mean_wait_s,
+        "the radar helps"
+    );
+
     // The default output directory is inside the first run.
     let default = plus.join("compare-baseline-4");
     argus()
@@ -440,6 +509,37 @@ fn compare_runs_end_to_end() {
         .assert()
         .success();
     assert!(default.join("report.md").exists());
+}
+
+#[test]
+fn compare_prints_a_warning_for_mismatched_runs() {
+    let Some(baseline) = baseline_run() else {
+        return;
+    };
+    let dir = temp();
+    let copy = dir.path().join("other-version");
+    fs::create_dir(&copy).expect("writable temp dir");
+    for (name, bytes) in files(baseline) {
+        fs::write(copy.join(name), bytes).expect("writable temp dir");
+    }
+    let run_json = fs::read_to_string(copy.join("run.json")).expect("run.json");
+    let version = format!("\"argus_version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(run_json.contains(&version), "{run_json}");
+    fs::write(
+        copy.join("run.json"),
+        run_json.replace(&version, "\"argus_version\": \"0.0.0-old\""),
+    )
+    .expect("writable temp dir");
+    argus()
+        .arg("report")
+        .arg(baseline)
+        .arg("--compare")
+        .arg(&copy)
+        .arg("--out")
+        .arg(dir.path().join("comparison"))
+        .assert()
+        .success()
+        .stderr(contains("warning: The Argus versions differ"));
 }
 
 #[test]

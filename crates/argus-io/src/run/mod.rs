@@ -2,7 +2,7 @@
 //!
 //! [`write_run`] writes
 //!
-//! - `run.json`: what was run ([`RunInfo`]), the simulated period and the
+//! - `run.json`, last, as the mark of a complete run: what was run ([`RunInfo`]), the simulated period and the
 //!   sensors in resolved form, so a report needs no scenario files;
 //! - `objects.parquet`: the population, one row per object, in NORAD id
 //!   order;
@@ -200,10 +200,12 @@ pub enum RunFileError {
     },
 }
 
-/// Writes `run.json`, `objects.parquet`, `passes.parquet` and
-/// `timings.json` into `dir`, creating it if needed and replacing files of
-/// those names. Each file is replaced atomically. A `metrics.json`,
-/// `report.md` or `report.html` left by an earlier run is removed first.
+/// Writes `objects.parquet`, `passes.parquet`, `timings.json` and, last,
+/// `run.json` into `dir`, creating it if needed and replacing files of
+/// those names. Each file is replaced atomically. A `run.json`,
+/// `metrics.json`, `report.md` or `report.html` left by an earlier run is
+/// removed first, so if writing fails part-way the directory has no
+/// `run.json` and is not taken for a run.
 ///
 /// # Errors
 ///
@@ -224,10 +226,13 @@ pub fn write_run(
         path: dir.to_path_buf(),
         source,
     })?;
-    for name in DERIVED {
+    // `run.json` marks a complete run: an earlier one goes first and the
+    // new one is written last, so a failure part-way leaves a directory
+    // that `read_run` refuses rather than one that mixes two runs.
+    let run_json_bytes = json::run_json(&run_json, info, data)?;
+    for name in std::iter::once(RUN_JSON).chain(DERIVED) {
         remove_stale(&dir.join(name))?;
     }
-    write_file(&run_json, json::run_json(&run_json, info, data)?)?;
     let objects = dir.join(OBJECTS_PARQUET);
     write_file(&objects, parquet::objects(&objects, &data.objects)?)?;
     let passes = dir.join(PASSES_PARQUET);
@@ -236,7 +241,8 @@ pub fn write_run(
         parquet::passes(&passes, &data.passes, &data.sensors)?,
     )?;
     let timings_json = dir.join(TIMINGS_JSON);
-    write_file(&timings_json, json::timings_json(&timings_json, timings)?)
+    write_file(&timings_json, json::timings_json(&timings_json, timings)?)?;
+    write_file(&run_json, run_json_bytes)
 }
 
 /// Reads the run in `dir`: [`RunInfo`] and the [`RunData`] of `run.json`,

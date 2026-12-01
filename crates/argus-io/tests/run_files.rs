@@ -198,6 +198,38 @@ fn pass_with_sensor_index_out_of_range_is_not_written() {
 }
 
 #[test]
+fn failed_write_leaves_no_run_json() {
+    // A good run first, then a failed rewrite over it: the old run.json
+    // must not survive to describe the new, partial files.
+    let dir = tempfile::tempdir().unwrap();
+    write_run(dir.path(), &info(), &data(), &timings(1)).unwrap();
+    assert!(dir.path().join("run.json").is_file());
+    let mut bad = data();
+    bad.sensors.truncate(1);
+    write_run(dir.path(), &info(), &bad, &timings(1)).unwrap_err();
+    assert!(!dir.path().join("run.json").exists(), "stale run.json kept");
+    assert!(read_run(dir.path()).is_err());
+}
+
+#[test]
+fn run_json_is_written_last() {
+    let dir = tempfile::tempdir().unwrap();
+    write_run(dir.path(), &info(), &data(), &timings(1)).unwrap();
+    let modified = |name: &str| {
+        std::fs::metadata(dir.path().join(name))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    for name in ["objects.parquet", "passes.parquet", "timings.json"] {
+        assert!(
+            modified(name) <= modified("run.json"),
+            "{name} after run.json"
+        );
+    }
+}
+
+#[test]
 fn missing_run_json_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let err = read_run(dir.path()).unwrap_err();

@@ -27,8 +27,10 @@ pub const NO_RANGE_LIMIT: Km = Km(f64::INFINITY);
 /// An error building a sensor.
 #[derive(Debug, thiserror::Error)]
 pub enum SensorError {
-    /// A parameter is out of range or the limits leave nothing visible.
-    #[error("sensor {sensor}: {message}")]
+    /// A parameter is out of range or the limits leave nothing visible
+    /// ([`argus_core::scenario::SensorLimits::validate`]). The message does
+    /// not repeat the sensor id; a caller that reports the error names it.
+    #[error("{message}")]
     InvalidParameter {
         /// The sensor.
         sensor: SensorId,
