@@ -232,6 +232,11 @@ dependencies = [
 [[package]]
 name = "argus-metrics"
 version = "0.1.0"
+dependencies = [
+ "argus-core",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "argus-sensors"

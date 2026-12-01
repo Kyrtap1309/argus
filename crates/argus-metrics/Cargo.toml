@@ -10,3 +10,10 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+argus-core = { path = "../argus-core" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
