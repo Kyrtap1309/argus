@@ -2,6 +2,7 @@
 
 use argus_core::frame::Itrf;
 use argus_core::position::Position;
+use argus_core::scenario::SensorLimits;
 use argus_core::sensor::{Sensor, SensorId, Sky, Station};
 use argus_core::units::Deg;
 
@@ -15,6 +16,17 @@ pub enum AnySensor {
     Radar(Radar),
     /// An optical sensor.
     Optical(Optical),
+}
+
+impl AnySensor {
+    /// The limits, as [`Radar::limits`] and [`Optical::limits`] give them.
+    #[must_use]
+    pub fn limits(&self) -> &SensorLimits {
+        match self {
+            Self::Radar(s) => s.limits(),
+            Self::Optical(s) => s.limits(),
+        }
+    }
 }
 
 impl Sensor for AnySensor {

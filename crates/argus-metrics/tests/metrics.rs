@@ -4,7 +4,8 @@ use argus_core::Epoch;
 use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
-use argus_core::run::{ObjectRecord, RunData, SensorRecord};
+use argus_core::run::{ObjectRecord, Rejection, RunData, SensorRecord};
+use argus_core::scenario::SensorKind;
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_metrics::{Better, Kind, Metric, Metrics, Scope, compare, compute};
@@ -27,7 +28,7 @@ fn object(norad: u64, class: OrbitClass) -> ObjectRecord {
 fn sensor(id: &str) -> SensorRecord {
     SensorRecord {
         id: SensorId(id.to_owned()),
-        kind: "radar".to_owned(),
+        kind: SensorKind::Radar,
         latitude: Deg(0.0),
         longitude: Deg(0.0),
         altitude: Km(0.0),
@@ -89,7 +90,7 @@ fn coverage_counts_unseen_objects() {
 #[test]
 fn rejected_objects_count_in_denominators_and_their_passes_count() {
     let mut rejected = object(1, OrbitClass::Leo);
-    rejected.rejected = Some("re-entered".to_owned());
+    rejected.rejected = Some(Rejection::Reentered { at: t0() + 600.0 });
     let data = run(
         DAY_S,
         vec![rejected, object(2, OrbitClass::Leo)],

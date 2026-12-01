@@ -190,3 +190,16 @@ fn every_problem_is_reported() {
     let fields: Vec<&str> = found.iter().map(SensorSpecProblem::field).collect();
     assert_eq!(fields, ["latitude_deg", "max_range_km", "azimuth_deg"]);
 }
+
+#[test]
+fn sensor_kind_names_parse() {
+    for kind in [SensorKind::Radar, SensorKind::Optical] {
+        assert_eq!(kind.to_string(), kind.name());
+        assert_eq!(kind.name().parse::<SensorKind>(), Ok(kind));
+    }
+    let err = "Radar".parse::<SensorKind>().unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "unknown sensor kind 'Radar', expected radar or optical"
+    );
+}

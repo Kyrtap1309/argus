@@ -3,13 +3,15 @@
 use argus_astro::{Environment, Site};
 use argus_core::frame::Itrf;
 use argus_core::position::Position;
+use argus_core::scenario::{SensorKind, SensorLimits};
 use argus_core::sensor::{Sensor, SensorId, Sky, Station};
-use argus_core::units::{Deg, Km};
+use argus_core::units::Deg;
 
 use crate::SensorError;
-use crate::fov::{FieldOfRegard, Geometry};
+use crate::fov::{Geometry, lower_elevation};
 
-/// A radar that sees every target within its range and field of regard.
+/// A radar that sees every target within its range, elevation band and
+/// azimuth sector.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Radar {
     geometry: Geometry,
@@ -20,9 +22,6 @@ impl Radar {
     /// [`Environment::site_itrf`] so its elevations agree with
     /// [`Environment::look`].
     ///
-    /// `min_elevation` is the horizon mask; [`crate::NO_RANGE_LIMIT`] means
-    /// no range limit.
-    ///
     /// # Errors
     ///
     /// [`SensorError::InvalidParameter`] as for [`Radar::with_station`], or
@@ -31,19 +30,10 @@ impl Radar {
         env: &Environment,
         id: SensorId,
         site: Site,
-        min_elevation: Deg,
-        max_range: Km,
-        field: FieldOfRegard,
+        limits: SensorLimits,
     ) -> Result<Self, SensorError> {
         let (position, up) = env.site_itrf(&site)?;
-        Self::with_station(
-            id,
-            site,
-            Station { position, up },
-            min_elevation,
-            max_range,
-            field,
-        )
+        Self::with_station(id, site, Station { position, up }, limits)
     }
 
     /// A radar at a precomputed `station`, which must be the position and
@@ -52,22 +42,16 @@ impl Radar {
     ///
     /// # Errors
     ///
-    /// [`SensorError::InvalidParameter`] if a value is not finite (other
-    /// than [`crate::NO_RANGE_LIMIT`]), the minimum elevation is not within
-    /// −5° to 90°, the range is not positive, the field of regard's bounds
-    /// are out of range, the azimuth sector has zero width, or no elevation
-    /// is left between the higher of the mask and the field's lower bound
-    /// and the field's upper bound: the checks of
-    /// [`argus_core::scenario::SensorLimits::validate`].
+    /// [`SensorError::InvalidParameter`] if `limits` fail
+    /// [`SensorLimits::validate`] or give a Sun limit, which only optical
+    /// sensors have.
     pub fn with_station(
         id: SensorId,
         site: Site,
         station: Station,
-        min_elevation: Deg,
-        max_range: Km,
-        field: FieldOfRegard,
+        limits: SensorLimits,
     ) -> Result<Self, SensorError> {
-        Geometry::new(id, site, station, min_elevation, max_range, field, None)
+        Geometry::new(SensorKind::Radar, id, site, station, limits)
             .map(|geometry| Self { geometry })
     }
 
@@ -77,22 +61,10 @@ impl Radar {
         &self.geometry.site
     }
 
-    /// The horizon mask, as given.
+    /// The limits, as given.
     #[must_use]
-    pub fn elevation_mask(&self) -> Deg {
-        self.geometry.min_elevation
-    }
-
-    /// The maximum range.
-    #[must_use]
-    pub fn max_range(&self) -> Km {
-        self.geometry.max_range
-    }
-
-    /// The field of regard.
-    #[must_use]
-    pub fn field(&self) -> &FieldOfRegard {
-        &self.geometry.field
+    pub fn limits(&self) -> &SensorLimits {
+        &self.geometry.limits
     }
 }
 
@@ -105,9 +77,9 @@ impl Sensor for Radar {
         &self.geometry.station
     }
 
-    /// The higher of the horizon mask and the field's lower bound.
+    /// The higher of the horizon mask and the band's lower bound.
     fn min_elevation(&self) -> Deg {
-        self.geometry.lower_elevation()
+        lower_elevation(&self.geometry.limits)
     }
 
     #[inline]

@@ -4,13 +4,13 @@ use argus_astro::{AstroError, EngineConfig, Environment, Population, SampleSteps
 use argus_core::Epoch;
 use argus_core::id::NoradId;
 use argus_core::orbit_class::{OrbitClass, classify, semi_major_axis_from_mean_motion};
-use argus_core::run::{ObjectRecord, SensorRecord};
+use argus_core::run::{ObjectRecord, Rejection, SensorRecord};
 use argus_core::scenario::{
     EngineSettings, PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel,
 };
 use argus_core::sensor::SensorId;
 use argus_core::units::Deg;
-use argus_sensors::{AnySensor, FieldOfRegard, NO_RANGE_LIMIT, Optical, Radar, SensorError};
+use argus_sensors::{AnySensor, Optical, Radar, SensorError};
 
 /// An error preparing or running a scenario, naming the scenario item at
 /// fault.
@@ -138,32 +138,11 @@ pub fn select<'a>(
 
 /// The sensor `spec` describes.
 fn sensor(env: &Environment, spec: &SensorSpec) -> Result<AnySensor, SensorError> {
-    let site = Site::new(
-        spec.id.0.clone(),
-        spec.latitude,
-        spec.longitude,
-        spec.altitude,
-    )?;
-    let field = FieldOfRegard {
-        azimuth: spec.azimuth,
-        elevation: spec.elevation.unwrap_or(FieldOfRegard::ALL_SKY.elevation),
-    };
-    let range = spec.max_range.unwrap_or(NO_RANGE_LIMIT);
-    let id = spec.id.clone();
+    let (id, limits) = (spec.id.clone(), spec.limits());
+    let site = Site::new(id.0.clone(), spec.latitude, spec.longitude, spec.altitude)?;
     Ok(match spec.kind {
-        SensorKind::Radar => {
-            AnySensor::Radar(Radar::new(env, id, site, spec.min_elevation, range, field)?)
-        }
-        SensorKind::Optical => AnySensor::Optical(Optical::new(
-            env,
-            id,
-            site,
-            spec.min_elevation,
-            range,
-            field,
-            spec.sun_elevation_max
-                .unwrap_or(Optical::DEFAULT_SUN_ELEVATION_MAX),
-        )?),
+        SensorKind::Radar => AnySensor::Radar(Radar::new(env, id, site, limits)?),
+        SensorKind::Optical => AnySensor::Optical(Optical::new(env, id, site, limits)?),
     })
 }
 
@@ -209,7 +188,7 @@ pub fn build(
         .iter()
         .map(|spec| SensorRecord {
             id: spec.id.clone(),
-            kind: spec.kind.name().to_owned(),
+            kind: spec.kind,
             latitude: spec.latitude,
             longitude: spec.longitude,
             altitude: spec.altitude,
@@ -250,8 +229,8 @@ pub fn build(
 
 /// Records why `norad` dropped out; `objects` is sorted by NORAD id. The
 /// first reason stays.
-pub(crate) fn mark_rejected(objects: &mut [ObjectRecord], norad: NoradId, reason: &str) {
+pub(crate) fn mark_rejected(objects: &mut [ObjectRecord], norad: NoradId, reason: &Rejection) {
     if let Ok(k) = objects.binary_search_by_key(&norad, |o| o.norad) {
-        objects[k].rejected.get_or_insert_with(|| reason.to_owned());
+        objects[k].rejected.get_or_insert_with(|| reason.clone());
     }
 }

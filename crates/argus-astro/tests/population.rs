@@ -14,6 +14,7 @@ use argus_astro::{
 use argus_core::frame::Gcrf;
 use argus_core::id::NoradId;
 use argus_core::position::Position;
+use argus_core::run::Rejection;
 use argus_core::state::State;
 use argus_core::units::{Deg, Km, Seconds};
 use argus_core::{Duration, Epoch};
@@ -154,6 +155,11 @@ fn rejected_elements_are_counted_not_fatal() {
     println!("rejected: {:?}", pop.rejected());
     assert_eq!(pop.rejected().len(), 1);
     assert_eq!(pop.rejected()[0].0.0, 99_999);
+    assert!(
+        matches!(pop.rejected()[0].1, Rejection::Sgp4(_)),
+        "{:?}",
+        pop.rejected()
+    );
     assert_eq!(pop.objects().len(), 100);
     assert!(pop.objects().iter().all(|o| o.state.epoch == start()));
 }
@@ -288,7 +294,7 @@ fn re_entering_objects_move_to_rejected_in_order() {
     assert!(
         pop.rejected()
             .iter()
-            .all(|(_, why)| why.contains("re-entered"))
+            .all(|(_, why)| matches!(why, Rejection::Reentered { .. }))
     );
     assert_eq!(pop.objects().len(), 98);
     assert_eq!(pop.epoch(), t1);

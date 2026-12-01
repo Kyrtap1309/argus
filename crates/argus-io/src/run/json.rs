@@ -104,7 +104,7 @@ pub(super) fn run_json(
             .iter()
             .map(|s| Sensor {
                 id: s.id.0.clone(),
-                kind: s.kind.clone(),
+                kind: s.kind.name().to_owned(),
                 latitude_deg: s.latitude.0,
                 longitude_deg: s.longitude.0,
                 altitude_km: s.altitude.0,
@@ -150,14 +150,20 @@ pub(super) fn read_run_json(path: &Path, bytes: &[u8]) -> Result<RunJson, RunFil
     let sensors = run
         .sensors
         .into_iter()
-        .map(|s| SensorRecord {
-            id: SensorId(s.id),
-            kind: s.kind,
-            latitude: Deg(s.latitude_deg),
-            longitude: Deg(s.longitude_deg),
-            altitude: Km(s.altitude_km),
+        .map(|s| {
+            let kind = s.kind.parse().map_err(|e| RunFileError::Invalid {
+                path: path.to_path_buf(),
+                message: format!("sensor '{}': {e}", s.id),
+            })?;
+            Ok(SensorRecord {
+                id: SensorId(s.id),
+                kind,
+                latitude: Deg(s.latitude_deg),
+                longitude: Deg(s.longitude_deg),
+                altitude: Km(s.altitude_km),
+            })
         })
-        .collect();
+        .collect::<Result<_, RunFileError>>()?;
     let info = RunInfo {
         argus_version: run.argus_version,
         scenario,

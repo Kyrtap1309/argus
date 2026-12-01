@@ -47,7 +47,7 @@ use std::path::Path;
 
 use crate::time::utc;
 use argus_core::orbit_class::OrbitClass;
-use argus_core::scenario::PopulationFilter;
+use argus_core::scenario::{PopulationFilter, SensorKind};
 use argus_metrics::{
     Better, ClassMetrics, CompareRow, Comparison, GapLengths, Kind, Metric, Metrics, Scope,
 };
@@ -117,7 +117,9 @@ pub fn render(info: &RunInfo, metrics: &Metrics) -> Report {
             .map(|(id, s)| {
                 cells([
                     id.clone(),
-                    sensor_kind(info, id),
+                    sensor_kind(info, id)
+                        .map_or(NONE, SensorKind::name)
+                        .to_owned(),
                     count(s.passes),
                     duration(s.busy_s),
                     percent(s.busy_share),
@@ -867,13 +869,13 @@ fn scope<'m>(m: &'m Metrics, name: &str) -> Option<&'m ClassMetrics> {
     }
 }
 
-/// The kind of the sensor `id` from the scenario, or `—`.
-fn sensor_kind(info: &RunInfo, id: &str) -> String {
+/// The kind of the sensor `id` from the scenario.
+fn sensor_kind(info: &RunInfo, id: &str) -> Option<SensorKind> {
     info.scenario
         .sensors
         .iter()
         .find(|s| s.id.0 == id)
-        .map_or_else(|| NONE.to_owned(), |s| s.kind.name().to_owned())
+        .map(|s| s.kind)
 }
 
 /// The run period: start and end in UTC and the duration.

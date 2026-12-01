@@ -7,7 +7,7 @@ use argus_astro::Environment;
 use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
-use argus_core::run::RunData;
+use argus_core::run::{Rejection, RunData};
 use argus_core::scenario::{PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
@@ -400,7 +400,10 @@ fn rejected_elements_become_records() {
     let records = &prepared.objects;
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].rejected, None);
-    assert!(records[1].rejected.is_some(), "{records:?}");
+    assert!(
+        matches!(records[1].rejected, Some(Rejection::Sgp4(_))),
+        "{records:?}"
+    );
     assert_eq!(prepared.population.objects().len(), 1);
 }
 
@@ -439,10 +442,10 @@ fn object_re_entering_mid_run_is_marked_rejected() {
     assert_eq!(prepared.objects[0].norad, NoradId(7));
     assert_eq!(prepared.objects[0].rejected, None, "rejected at the start");
     let data = run(prepared, &env, &mut |_: &Event| {}).unwrap();
-    let reason = data.objects[0].rejected.as_deref();
+    let reason = &data.objects[0].rejected;
     println!("NORAD 7: {reason:?}");
     assert!(
-        reason.is_some_and(|r| r.starts_with("re-entered")),
+        matches!(reason, Some(Rejection::Reentered { .. })),
         "{reason:?}"
     );
     assert_eq!(data.objects[1].rejected, None);
@@ -491,11 +494,9 @@ fn pass_open_at_rejection_reaches_the_run_files() {
     let prepared = build(&scenario, &[decaying], &env).unwrap();
     let data = run(prepared, &env, &mut |_: &Event| {}).unwrap();
     let reason = data.objects[0].rejected.clone().unwrap();
-    assert!(reason.starts_with("re-entered"), "{reason}");
-    let rejected_at: Epoch = reason
-        .rsplit_once(" at ")
-        .and_then(|(_, t)| t.parse().ok())
-        .unwrap_or_else(|| panic!("no time in {reason:?}"));
+    let Rejection::Reentered { at: rejected_at } = reason else {
+        panic!("not a re-entry: {reason:?}");
+    };
     let last = data
         .passes
         .iter()
@@ -526,6 +527,6 @@ fn pass_open_at_rejection_reaches_the_run_files() {
     let dir = tempfile::tempdir().unwrap();
     argus_io::run::write_run(dir.path(), &info, &data, &timings).unwrap();
     let (_, read) = argus_io::run::read_run(dir.path()).unwrap();
-    assert_eq!(read.objects[0].rejected.as_deref(), Some(reason.as_str()));
+    assert_eq!(read.objects[0].rejected, Some(reason));
     assert!(read.passes.contains(last), "{last:?} not in passes.parquet");
 }

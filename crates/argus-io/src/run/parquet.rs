@@ -20,7 +20,7 @@ use ::parquet::schema::types::{ColumnPath, Type};
 use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
-use argus_core::run::{ObjectRecord, SensorRecord};
+use argus_core::run::{ObjectRecord, Rejection, SensorRecord};
 use argus_core::units::{Deg, Km};
 
 use super::{RunFileError, tai_ns};
@@ -175,7 +175,7 @@ pub(super) fn objects(path: &Path, objects: &[ObjectRecord]) -> Result<Vec<u8>, 
                 Column::OptStr(
                     objects
                         .iter()
-                        .map(|o| o.rejected.as_deref().map(str))
+                        .map(|o| o.rejected.as_ref().map(|r| str(&r.to_string())))
                         .collect(),
                 ),
             ])
@@ -336,7 +336,7 @@ pub(super) fn read_objects(path: &Path) -> Result<Vec<ObjectRecord>, RunFileErro
             norad: NoradId(f.u64(0)?),
             name: f.opt_str(1)?.map(str::to_owned),
             class: OrbitClass::from_str(class).map_err(|err| invalid(path, err.to_string()))?,
-            rejected: f.opt_str(3)?.map(str::to_owned),
+            rejected: f.opt_str(3)?.map(Rejection::from_text),
         })
     })
 }
@@ -382,6 +382,7 @@ mod tests {
     use ::parquet::basic::Encoding;
     use ::parquet::file::reader::SerializedFileReader;
     use argus_core::Epoch;
+    use argus_core::scenario::SensorKind;
     use argus_core::sensor::SensorId;
 
     use super::*;
@@ -402,7 +403,7 @@ mod tests {
         };
         let sensors = [SensorRecord {
             id: SensorId("alpha".to_owned()),
-            kind: "radar".to_owned(),
+            kind: SensorKind::Radar,
             latitude: Deg(0.0),
             longitude: Deg(0.0),
             altitude: Km(0.0),

@@ -9,6 +9,7 @@ use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
+use argus_core::scenario::SensorKind;
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
 use argus_io::report::{
@@ -82,7 +83,7 @@ fn data() -> RunData {
         ],
         sensors: vec![SensorRecord {
             id: SensorId("solo".to_owned()),
-            kind: "radar".to_owned(),
+            kind: SensorKind::Radar,
             latitude: Deg(10.0),
             longitude: Deg(20.0),
             altitude: Km(0.1),
@@ -424,7 +425,7 @@ fn compare_shows_null_and_a_dash_for_a_sensor_missing_from_one_run() {
     let mut extra = data();
     extra.sensors.push(SensorRecord {
         id: SensorId("second".to_owned()),
-        kind: "optical".to_owned(),
+        kind: SensorKind::Optical,
         latitude: Deg(-10.0),
         longitude: Deg(20.0),
         altitude: Km(0.1),

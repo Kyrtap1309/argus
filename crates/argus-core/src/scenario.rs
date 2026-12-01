@@ -5,6 +5,8 @@
 //! in `argus_io::scenario`, which re-exports these types; the engine takes
 //! them from here, so it never depends on the file layer.
 
+use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 use hifitime::Epoch;
@@ -324,6 +326,30 @@ impl SensorKind {
     }
 }
 
+impl fmt::Display for SensorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A sensor kind name that is neither `radar` nor `optical`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown sensor kind '{0}', expected radar or optical")]
+pub struct UnknownSensorKind(pub String);
+
+impl FromStr for SensorKind {
+    type Err = UnknownSensorKind;
+
+    /// The kind [`SensorKind::name`] names.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "radar" => Ok(Self::Radar),
+            "optical" => Ok(Self::Optical),
+            _ => Err(UnknownSensorKind(name.to_owned())),
+        }
+    }
+}
+
 /// A sensor as the scenario describes it. [`SensorSpec::validate`] checks
 /// its values; `argus_io::scenario` runs it on every sensor it loads, and
 /// the `argus_sensors` constructors run the same checks
@@ -445,9 +471,11 @@ pub struct SensorLimits {
     pub min_elevation: Deg,
     /// The maximum range; `None` for no limit.
     pub max_range: Option<Km>,
-    /// An azimuth sector (from, to), clockwise.
+    /// An azimuth sector (from, to), clockwise from north, wrapping through
+    /// north when `from` is greater; `None` and `(0, 360)` mean all
+    /// azimuths.
     pub azimuth: Option<(Deg, Deg)>,
-    /// An elevation band (low, high).
+    /// An elevation band (low, high); `None` for the whole sky.
     pub elevation: Option<(Deg, Deg)>,
     /// The optical darkness limit; `None` for a radar.
     pub sun_elevation_max: Option<Deg>,

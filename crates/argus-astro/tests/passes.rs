@@ -18,6 +18,7 @@ use argus_core::frame::{Gcrf, Itrf};
 use argus_core::id::NoradId;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::position::{Position, Rotation};
+use argus_core::run::Rejection;
 use argus_core::state::State;
 use argus_core::units::{Deg, Km, Seconds};
 use nalgebra::{Matrix3, Vector3};
@@ -84,7 +85,7 @@ fn run(
     hours: f64,
     config: &EngineConfig,
     sensors: &[TestRadar],
-) -> (Vec<Pass>, Vec<(NoradId, String)>) {
+) -> (Vec<Pass>, Vec<(NoradId, Rejection)>) {
     let truth = NumericalPropagator::truth();
     let end = pop.epoch() + hours * 3600.0;
     let mut passes = Vec::new();
@@ -403,7 +404,9 @@ fn rejected_object_closes_its_open_pass() {
     let (passes, rejected) = run(&env, pop, 1.0, &EngineConfig::default(), &sensors);
     println!("{passes:?}\n{rejected:?}");
     assert_eq!(rejected.len(), 1);
-    assert!(rejected[0].1.contains("re-entered"), "{rejected:?}");
+    let Rejection::Reentered { at: below } = rejected[0].1 else {
+        panic!("not a re-entry: {rejected:?}");
+    };
     assert_eq!(passes.len(), 1);
     let pass = &passes[0];
     assert_eq!((pass.norad, pass.sensor), (NoradId(99_001), SensorIndex(0)));
@@ -412,11 +415,6 @@ fn rejected_object_closes_its_open_pass() {
     assert!(pass.end > t0 && pass.end < t0 + 600.0, "{pass:?}");
     // The pass ends at the last good sample: one 20 s step before the
     // sample that found the object below 100 km.
-    let below: Epoch = rejected[0]
-        .1
-        .rsplit_once(" at ")
-        .and_then(|(_, t)| t.parse().ok())
-        .unwrap_or_else(|| panic!("no time in {rejected:?}"));
     assert_eq!(pass.end + 20.0, below, "{pass:?}");
 }
 

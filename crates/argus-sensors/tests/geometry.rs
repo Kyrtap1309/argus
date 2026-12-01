@@ -4,10 +4,11 @@ use argus_astro::{Environment, Site};
 use argus_core::Epoch;
 use argus_core::frame::{Gcrf, Itrf};
 use argus_core::position::Position;
+use argus_core::scenario::{SensorLimits, SensorSpecProblem};
 use argus_core::sensor::{Sensor, SensorId, Sky, Station, elevation};
 use argus_core::state::State;
 use argus_core::units::{Deg, Km};
-use argus_sensors::{AnySensor, FieldOfRegard, NO_RANGE_LIMIT, Optical, Radar, SensorError};
+use argus_sensors::{AnySensor, Optical, Radar, SensorError};
 use nalgebra::Vector3;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
@@ -68,10 +69,14 @@ fn no_sun() -> Sky {
     Sky::new(Vector3::new(AU_KM, 0.0, 0.0))
 }
 
-fn all_sky() -> FieldOfRegard {
-    FieldOfRegard {
+/// A mask of `min_el` and no other limit.
+fn mask(min_el: f64) -> SensorLimits {
+    SensorLimits {
+        min_elevation: Deg(min_el),
+        max_range: None,
         azimuth: None,
-        elevation: (Deg(-90.0), Deg(90.0)),
+        elevation: None,
+        sun_elevation_max: None,
     }
 }
 
@@ -119,12 +124,13 @@ fn radar_agrees_with_look() {
             |((lat, lon, alt), radius, (el, az), (min_el, max_range), (sector, band))| {
                 let s = site(lat, lon, alt);
                 prop_assume!(min_el.max(band.0) <= band.1);
-                let field = FieldOfRegard {
+                let limits = SensorLimits {
+                    max_range: Some(Km(max_range)),
                     azimuth: sector.map(|(a, b)| (Deg(a), Deg(b))),
-                    elevation: (Deg(band.0), Deg(band.1)),
+                    elevation: (band != (-90.0, 90.0)).then_some((Deg(band.0), Deg(band.1))),
+                    ..mask(min_el)
                 };
-                let radar = Radar::new(&env, id("r"), s.clone(), Deg(min_el), Km(max_range), field)
-                    .unwrap();
+                let radar = Radar::new(&env, id("r"), s.clone(), limits).unwrap();
                 let station = radar.station();
                 let dir = line_of_sight(&station.up, lon, el, az);
                 let r_itrf = along(&station.position.km, &dir, radius);
@@ -166,19 +172,11 @@ fn radar_agrees_with_look() {
 #[test]
 fn azimuth_sector_wraps_through_north() {
     let station = equator_station(0.0);
-    let field = FieldOfRegard {
+    let limits = SensorLimits {
         azimuth: Some((Deg(300.0), Deg(60.0))),
-        elevation: (Deg(-90.0), Deg(90.0)),
+        ..mask(0.0)
     };
-    let radar = Radar::with_station(
-        id("fence"),
-        site(0.0, 0.0, 0.0),
-        station,
-        Deg(0.0),
-        NO_RANGE_LIMIT,
-        field,
-    )
-    .unwrap();
+    let radar = Radar::with_station(id("fence"), site(0.0, 0.0, 0.0), station, limits).unwrap();
     let target_at = |az: f64| {
         let dir = line_of_sight(&station.up, 0.0, 45.0, az);
         Position::<Itrf>::new(station.position.km + 1000.0 * dir)
@@ -195,16 +193,12 @@ fn azimuth_sector_wraps_through_north() {
 /// overhead, with the Sun at elevation `sun_el` due north of the site.
 fn dark_site_case(sun_el: f64) -> bool {
     let station = equator_station(0.0);
-    let optical = Optical::with_station(
-        id("telescope"),
-        site(0.0, 0.0, 0.0),
-        station,
-        Deg(10.0),
-        NO_RANGE_LIMIT,
-        all_sky(),
-        Optical::DEFAULT_SUN_ELEVATION_MAX,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let optical = Optical::with_station(id("telescope"), site(0.0, 0.0, 0.0), station, mask(10.0))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        optical.sun_elevation_max(),
+        Optical::DEFAULT_SUN_ELEVATION_MAX
+    );
     let sun_dir = line_of_sight(&station.up, 0.0, sun_el, 0.0);
     let sky = Sky::new(station.position.km + AU_KM * sun_dir);
     let target = Position::<Itrf>::new(station.position.km + 2000.0 * station.up);
@@ -221,31 +215,20 @@ fn optical_needs_dark_site() {
 fn optical_needs_sunlit_target() {
     // A midnight site: the Sun is along +x, the site at longitude 180°.
     let station = equator_station(180.0);
-    let optical = Optical::with_station(
-        id("telescope"),
-        site(0.0, 180.0, 0.0),
-        station,
-        Deg(0.0),
-        NO_RANGE_LIMIT,
-        all_sky(),
-        Optical::DEFAULT_SUN_ELEVATION_MAX,
-    )
-    .unwrap();
+    let limits = SensorLimits {
+        sun_elevation_max: Some(Optical::DEFAULT_SUN_ELEVATION_MAX),
+        ..mask(0.0)
+    };
+    let optical =
+        Optical::with_station(id("telescope"), site(0.0, 180.0, 0.0), station, limits).unwrap();
     let sky = no_sun();
     let behind = Vector3::new(-EARTH_RADIUS_KM - 1000.0, 0.0, 0.0);
     assert!(!optical.sees(&Position::new(behind), &sky));
     let offset = behind + Vector3::new(0.0, 0.0, 1.1 * EARTH_RADIUS_KM);
     assert!(optical.sees(&Position::new(offset), &sky));
     // The radar at the same site sees both.
-    let radar = Radar::with_station(
-        id("radar"),
-        site(0.0, 180.0, 0.0),
-        station,
-        Deg(0.0),
-        NO_RANGE_LIMIT,
-        all_sky(),
-    )
-    .unwrap();
+    let radar =
+        Radar::with_station(id("radar"), site(0.0, 180.0, 0.0), station, mask(0.0)).unwrap();
     assert!(radar.sees(&Position::new(behind), &sky));
     assert!(radar.sees(&Position::new(offset), &sky));
     assert!(AnySensor::Optical(optical).sees(&Position::new(offset), &sky));
@@ -253,103 +236,101 @@ fn optical_needs_sunlit_target() {
 
 #[test]
 fn invalid_sensor_parameters_are_errors() {
-    let radar = |min_el: f64, range: f64, band: (f64, f64)| {
-        Radar::with_station(
-            id("r"),
-            site(0.0, 0.0, 0.0),
-            equator_station(0.0),
-            Deg(min_el),
-            Km(range),
-            FieldOfRegard {
-                azimuth: None,
-                elevation: (Deg(band.0), Deg(band.1)),
-            },
-        )
+    let radar_with = |limits: SensorLimits| {
+        Radar::with_station(id("r"), site(0.0, 0.0, 0.0), equator_station(0.0), limits)
     };
-    let full = (-90.0, 90.0);
-    assert!(radar(5.0, 3000.0, full).is_ok());
-    assert!(radar(-5.0, f64::INFINITY, full).is_ok());
-    assert!(radar(90.0, 3000.0, full).is_ok());
+    let radar = |min_el: f64, range: Option<f64>, band: Option<(f64, f64)>| {
+        radar_with(SensorLimits {
+            max_range: range.map(Km),
+            elevation: band.map(|(low, high)| (Deg(low), Deg(high))),
+            ..mask(min_el)
+        })
+    };
+    assert!(radar(5.0, Some(3000.0), None).is_ok());
+    assert!(radar(-5.0, None, None).is_ok());
+    assert!(radar(90.0, Some(3000.0), Some((-90.0, 90.0))).is_ok());
     for (min_el, range, band) in [
-        (-5.1, 3000.0, full),
-        (90.1, 3000.0, full),
-        (f64::NAN, 3000.0, full),
-        (5.0, 0.0, full),
-        (5.0, -1.0, full),
-        (5.0, f64::NAN, full),
-        (5.0, 3000.0, (40.0, 30.0)),
+        (-5.1, Some(3000.0), None),
+        (90.1, Some(3000.0), None),
+        (f64::NAN, Some(3000.0), None),
+        (5.0, Some(0.0), None),
+        (5.0, Some(-1.0), None),
+        (5.0, Some(f64::NAN), None),
+        // No range limit is `None`, not infinity.
+        (5.0, Some(f64::INFINITY), None),
+        (5.0, Some(3000.0), Some((40.0, 30.0))),
         // Empty once the elevation mask is applied.
-        (50.0, 3000.0, (0.0, 40.0)),
-        (5.0, 3000.0, (f64::NAN, 40.0)),
+        (50.0, Some(3000.0), Some((0.0, 40.0))),
+        (5.0, Some(3000.0), Some((f64::NAN, 40.0))),
     ] {
         let result = radar(min_el, range, band);
         assert!(
             matches!(result, Err(SensorError::InvalidParameter { .. })),
-            "min_el {min_el}, range {range}, band {band:?}: {result:?}"
+            "min_el {min_el}, range {range:?}, band {band:?}: {result:?}"
         );
     }
-    let sector = Radar::with_station(
-        id("r"),
-        site(0.0, 0.0, 0.0),
-        equator_station(0.0),
-        Deg(5.0),
-        Km(3000.0),
-        FieldOfRegard {
-            azimuth: Some((Deg(f64::NAN), Deg(10.0))),
-            elevation: (Deg(-90.0), Deg(90.0)),
-        },
-    );
+    let sector = radar_with(SensorLimits {
+        azimuth: Some((Deg(f64::NAN), Deg(10.0))),
+        ..mask(5.0)
+    });
     assert!(matches!(sector, Err(SensorError::InvalidParameter { .. })));
-    let zero_width = Radar::with_station(
-        id("r"),
-        site(0.0, 0.0, 0.0),
-        equator_station(0.0),
-        Deg(5.0),
-        Km(3000.0),
-        FieldOfRegard {
-            azimuth: Some((Deg(90.0), Deg(90.0))),
-            elevation: (Deg(-90.0), Deg(90.0)),
-        },
-    );
+    let zero_width = radar_with(SensorLimits {
+        azimuth: Some((Deg(90.0), Deg(90.0))),
+        ..mask(5.0)
+    });
     match zero_width {
-        Err(SensorError::InvalidParameter { sensor, message }) => {
+        Err(e @ SensorError::InvalidParameter { .. }) => {
+            assert_eq!(e.to_string(), "azimuth sector (90, 90) deg has zero width");
+            let SensorError::InvalidParameter { sensor, problems } = e else {
+                unreachable!()
+            };
             assert_eq!(sensor, id("r"));
-            assert_eq!(message, "azimuth sector (90, 90) deg has zero width");
+            assert_eq!(problems, [SensorSpecProblem::ZeroWidthSector(90.0, 90.0)]);
         }
+        other => panic!("{other:?}"),
+    }
+    // A radar has no Sun limit; every problem is reported, joined.
+    let sunny = radar_with(SensorLimits {
+        sun_elevation_max: Some(Deg(-12.0)),
+        ..mask(-6.0)
+    });
+    match sunny {
+        Err(e @ SensorError::InvalidParameter { .. }) => assert_eq!(
+            e.to_string(),
+            "sun_elevation_max_deg applies only to optical sensors; \
+             minimum elevation -6 deg is not within -5 to 90"
+        ),
         other => panic!("{other:?}"),
     }
     let optical = Optical::with_station(
         id("o"),
         site(0.0, 0.0, 0.0),
         equator_station(0.0),
-        Deg(5.0),
-        Km(3000.0),
-        all_sky(),
-        Deg(f64::NAN),
+        SensorLimits {
+            sun_elevation_max: Some(Deg(f64::NAN)),
+            ..mask(5.0)
+        },
     );
     assert!(matches!(optical, Err(SensorError::InvalidParameter { .. })));
 }
 
 #[test]
 fn sensor_accessors() {
-    let radar = Radar::with_station(
-        id("fps"),
-        site(0.0, 0.0, 0.0),
-        equator_station(0.0),
-        Deg(5.0),
-        Km(3000.0),
-        FieldOfRegard {
-            azimuth: None,
-            elevation: (Deg(10.0), Deg(80.0)),
-        },
-    )
-    .unwrap();
+    let limits = SensorLimits {
+        max_range: Some(Km(3000.0)),
+        elevation: Some((Deg(10.0), Deg(80.0))),
+        ..mask(5.0)
+    };
+    let radar =
+        Radar::with_station(id("fps"), site(0.0, 0.0, 0.0), equator_station(0.0), limits).unwrap();
     assert_eq!(radar.id(), &id("fps"));
     assert_eq!(radar.id().to_string(), "fps");
-    // The effective lower elevation limit: the mask or the field, whichever
+    assert_eq!(radar.limits(), &limits);
+    // The effective lower elevation limit: the mask or the band, whichever
     // is higher.
     assert_eq!(radar.min_elevation(), Deg(10.0));
     let any = AnySensor::Radar(radar);
     assert_eq!(any.min_elevation(), Deg(10.0));
+    assert_eq!(any.limits(), &limits);
     assert_eq!(any.station(), &equator_station(0.0));
 }

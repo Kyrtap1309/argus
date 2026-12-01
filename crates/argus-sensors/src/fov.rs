@@ -1,41 +1,15 @@
-//! The field of regard and the geometric visibility test shared by all
-//! sensors.
+//! The geometric visibility test shared by all sensors: range, elevation
+//! band and azimuth sector.
 
 use argus_astro::{Site, SiteGeometry};
 use argus_core::frame::Itrf;
 use argus_core::position::Position;
-use argus_core::scenario::SensorLimits;
+use argus_core::scenario::{SensorKind, SensorLimits, SensorSpecProblem};
 use argus_core::sensor::{SensorId, Station};
-use argus_core::units::{Deg, Km};
+use argus_core::units::Deg;
 use nalgebra::Vector3;
 
 use crate::SensorError;
-
-/// The directions a sensor can point at, in local azimuth and elevation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FieldOfRegard {
-    /// A sector of azimuths from north, clockwise from the first bound to
-    /// the second, wrapping through north when the first is greater. Both
-    /// bounds are within `[0, 360]`; `(0, 360)` and `None` mean all
-    /// azimuths.
-    pub azimuth: Option<(Deg, Deg)>,
-    /// The lowest and highest elevation, each within ±90°.
-    pub elevation: (Deg, Deg),
-}
-
-impl FieldOfRegard {
-    /// The whole sky: every azimuth and elevation.
-    pub const ALL_SKY: Self = Self {
-        azimuth: None,
-        elevation: (Deg(-90.0), Deg(90.0)),
-    };
-}
-
-impl Default for FieldOfRegard {
-    fn default() -> Self {
-        Self::ALL_SKY
-    }
-}
 
 /// An azimuth sector with the local axes needed to measure azimuth.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,9 +38,7 @@ pub(crate) struct Geometry {
     pub(crate) id: SensorId,
     pub(crate) site: Site,
     pub(crate) station: Station,
-    pub(crate) min_elevation: Deg,
-    pub(crate) max_range: Km,
-    pub(crate) field: FieldOfRegard,
+    pub(crate) limits: SensorLimits,
     /// The range and the effective lower elevation limit.
     kernel: SiteGeometry,
     /// The sine of the upper elevation limit; `None` if it is 90°.
@@ -75,42 +47,31 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
-    /// Validates the parameters with the scenario's checks
-    /// ([`SensorLimits::validate`]; `sun_elevation_max` only for an optical
-    /// sensor) and precomputes the test. [`NO_RANGE_LIMIT`] means no range
-    /// limit.
-    ///
-    /// [`NO_RANGE_LIMIT`]: crate::NO_RANGE_LIMIT
+    /// Validates `limits` with the scenario's checks
+    /// ([`SensorLimits::validate`], and no Sun limit on a radar) and
+    /// precomputes the test.
     pub(crate) fn new(
+        kind: SensorKind,
         id: SensorId,
         site: Site,
         station: Station,
-        min_elevation: Deg,
-        max_range: Km,
-        field: FieldOfRegard,
-        sun_elevation_max: Option<Deg>,
+        limits: SensorLimits,
     ) -> Result<Self, SensorError> {
-        let limits = SensorLimits {
-            min_elevation,
-            max_range: (max_range != crate::NO_RANGE_LIMIT).then_some(max_range),
-            azimuth: field.azimuth,
-            elevation: Some(field.elevation),
-            sun_elevation_max,
-        };
-        if let Err(problems) = limits.validate() {
-            let message = problems
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
+        let mut problems = Vec::new();
+        if kind == SensorKind::Radar && limits.sun_elevation_max.is_some() {
+            problems.push(SensorSpecProblem::SunElevationOnRadar);
+        }
+        if let Err(found) = limits.validate() {
+            problems.extend(found);
+        }
+        if !problems.is_empty() {
             return Err(SensorError::InvalidParameter {
                 sensor: id,
-                message,
+                problems,
             });
         }
-        let (low, high) = (field.elevation.0.0, field.elevation.1.0);
-        let lower = min_elevation.0.max(low);
-        let sector = match field.azimuth {
+        let high = limits.elevation.map_or(90.0, |(_, high)| high.0);
+        let sector = match limits.azimuth {
             None => None,
             Some((Deg(a), Deg(b))) => {
                 if b - a >= 360.0 {
@@ -130,26 +91,18 @@ impl Geometry {
         let kernel = SiteGeometry {
             position: station.position,
             up: station.up,
-            sin_min_elevation: lower.to_radians().sin(),
-            max_range_km: max_range.0,
+            sin_min_elevation: lower_elevation(&limits).0.to_radians().sin(),
+            max_range_km: limits.max_range.map_or(f64::INFINITY, |range| range.0),
         };
         Ok(Self {
             id,
             site,
             station,
-            min_elevation,
-            max_range,
-            field,
+            limits,
             kernel,
             sin_max_elevation: (high < 90.0).then(|| high.to_radians().sin()),
             sector,
         })
-    }
-
-    /// The elevation below which nothing is seen: the mask or the field's
-    /// lower bound, whichever is higher.
-    pub(crate) fn lower_elevation(&self) -> Deg {
-        Deg(self.min_elevation.0.max(self.field.elevation.0.0))
     }
 
     /// Whether `target` is within range, the elevation band and the
@@ -167,6 +120,13 @@ impl Geometry {
         }
         self.sector.is_none_or(|sector| sector.contains(&rho))
     }
+}
+
+/// The elevation below which nothing is seen: the mask or the band's lower
+/// bound, whichever is higher.
+pub(crate) fn lower_elevation(limits: &SensorLimits) -> Deg {
+    let low = limits.elevation.map_or(-90.0, |(low, _)| low.0);
+    Deg(limits.min_elevation.0.max(low))
 }
 
 /// Whether the elevation with sine `h / √rho2` is at or below the one with

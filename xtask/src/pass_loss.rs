@@ -382,13 +382,12 @@ fn choose_sensors(
     })
 }
 
-/// The elevation mask (deg) and range limit (km) of `sensor`.
-fn limits(sensor: &AnySensor) -> (f64, f64) {
-    let range = match sensor {
-        AnySensor::Radar(radar) => radar.max_range(),
-        AnySensor::Optical(optical) => optical.max_range(),
-    };
-    (sensor.min_elevation().0, range.0)
+/// The elevation mask (deg) and range limit (km), if any, of `sensor`.
+fn limits(sensor: &AnySensor) -> (f64, Option<f64>) {
+    (
+        sensor.min_elevation().0,
+        sensor.limits().max_range.map(|range| range.0),
+    )
 }
 
 /// What a report describes besides the runs.
@@ -494,9 +493,9 @@ fn b_unmatched(setup: &Setup<'_>, reference: &[Pass], b: &[Pass], slack: Seconds
         let (mask, limit) = setup
             .sensors
             .get(usize::from(p.sensor.0))
-            .map_or((MIN_ELEVATION_DEG, MAX_RANGE_KM), limits);
+            .map_or((MIN_ELEVATION_DEG, Some(MAX_RANGE_KM)), limits);
         let by_el = p.max_elevation.0 - mask <= ELEVATION_MARGIN_DEG;
-        let by_range = limit - p.min_range.0 <= RANGE_MARGIN_KM;
+        let by_range = limit.is_some_and(|limit| limit - p.min_range.0 <= RANGE_MARGIN_KM);
         match (by_el, by_range) {
             (true, true) => both += 1,
             (true, false) => elevation += 1,

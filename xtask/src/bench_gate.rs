@@ -17,13 +17,13 @@ use std::time::Instant;
 
 use argus_astro::{Environment, Site};
 use argus_core::Epoch;
-use argus_core::scenario::{CatalogRef, Scenario};
+use argus_core::scenario::{CatalogRef, Scenario, SensorLimits};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_engine::Event;
 use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
 use argus_io::run::{RunInfo, Timings, cpu_model, write_run};
-use argus_sensors::{AnySensor, FieldOfRegard, Radar};
+use argus_sensors::{AnySensor, Radar};
 use serde_json::{Value, json};
 
 /// The population size of the full gate.
@@ -565,16 +565,16 @@ pub fn sensors(env: &Environment, count: usize) -> Result<Vec<AnySensor>, String
             let name = format!("test-{k:02}");
             let site =
                 Site::new(name.clone(), Deg(lat), Deg(lon), Km(0.0)).map_err(|e| e.to_string())?;
-            Radar::new(
-                env,
-                SensorId(name),
-                site,
-                Deg(MIN_ELEVATION_DEG),
-                Km(MAX_RANGE_KM),
-                FieldOfRegard::ALL_SKY,
-            )
-            .map(AnySensor::Radar)
-            .map_err(|e| e.to_string())
+            let limits = SensorLimits {
+                min_elevation: Deg(MIN_ELEVATION_DEG),
+                max_range: Some(Km(MAX_RANGE_KM)),
+                azimuth: None,
+                elevation: None,
+                sun_elevation_max: None,
+            };
+            Radar::new(env, SensorId(name), site, limits)
+                .map(AnySensor::Radar)
+                .map_err(|e| e.to_string())
         })
         .collect()
 }

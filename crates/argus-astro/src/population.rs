@@ -8,6 +8,7 @@ use argus_core::frame::{Gcrf, Teme};
 use argus_core::id::NoradId;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::position::Rotation;
+use argus_core::run::{REENTRY_ALTITUDE_KM, Rejection};
 use argus_core::scenario::{EngineField, EngineSettings, defaults};
 use argus_core::sensor::Sensor;
 use argus_core::state::State;
@@ -23,9 +24,8 @@ use crate::{AstroError, Environment, Sgp4};
 pub const LEO_MIN_REV_PER_DAY: f64 = 11.25;
 /// Mean motion at or below which an orbit counts as GEO or higher (rev/day).
 const GEO_MAX_REV_PER_DAY: f64 = 1.1;
-/// An object below this geocentric radius has re-entered: the drag table
-/// ends at 100 km and the dynamics no longer mean anything.
-const REENTRY_RADIUS_KM: f64 = EARTH_RADIUS_KM + 100.0;
+/// An object below this geocentric radius has re-entered.
+const REENTRY_RADIUS_KM: f64 = EARTH_RADIUS_KM + REENTRY_ALTITUDE_KM;
 
 /// The visibility sample spacing per mean-motion band (spec §3.6).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,7 +162,7 @@ pub struct Population {
     /// The SGP4 propagator of each object (parallel to `objects`), for
     /// [`Population::advance_sgp4`]; `None` for objects given as states.
     sgp4: Vec<Option<Sgp4>>,
-    rejected: Vec<(NoradId, String)>,
+    rejected: Vec<(NoradId, Rejection)>,
     /// No window has run yet: visibility at `epoch` is evaluated, not
     /// carried, and passes found there start truncated.
     at_run_start: bool,
@@ -188,7 +188,7 @@ pub struct WindowOutput {
     /// rejected in it, sorted by [`Pass::sort_key`].
     pub closed: Vec<Pass>,
     /// The objects rejected in the window, with the reason, in object order.
-    pub rejected: Vec<(NoradId, String)>,
+    pub rejected: Vec<(NoradId, Rejection)>,
 }
 
 impl Population {
@@ -213,7 +213,7 @@ impl Population {
             rejected: Vec::new(),
             at_run_start: true,
         };
-        let results: Vec<Result<(PopObject, Sgp4), (NoradId, String)>> = elements
+        let results: Vec<Result<(PopObject, Sgp4), (NoradId, Rejection)>> = elements
             .par_iter()
             .map(|e| {
                 let norad = NoradId(e.norad_id);
@@ -229,7 +229,7 @@ impl Population {
                     };
                     Ok((object, sgp4))
                 };
-                init().map_err(|err| (norad, err.to_string()))
+                init().map_err(|err| (norad, Rejection::Sgp4(err.to_string())))
             })
             .collect();
         for result in results {
@@ -295,7 +295,7 @@ impl Population {
     /// The objects that SGP4, the frame transform or the integrator rejected,
     /// or that re-entered, with the reason, in the order they dropped out.
     #[must_use]
-    pub fn rejected(&self) -> &[(NoradId, String)] {
+    pub fn rejected(&self) -> &[(NoradId, Rejection)] {
         &self.rejected
     }
 }
@@ -628,7 +628,7 @@ enum Source<'a, I: Integrator> {
 struct Advanced {
     /// Its state at the window end and the integrator step to continue
     /// with, or why it was rejected.
-    outcome: Result<(State<Gcrf>, Option<f64>), String>,
+    outcome: Result<(State<Gcrf>, Option<f64>), Rejection>,
     /// The sample times evaluated (excluding the window end).
     samples: u64,
     /// Its passes.
@@ -654,7 +654,7 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
         prop: &NumericalPropagator<I>,
         object: &PopObject,
         grid: &[Sample],
-    ) -> (Vec<State<Gcrf>>, Option<f64>, Option<String>) {
+    ) -> (Vec<State<Gcrf>>, Option<f64>, Option<Rejection>) {
         let t_out: Vec<Epoch> = grid.iter().map(|s| s.epoch).collect();
         let propagate = |t_out: &[Epoch]| {
             prop.propagate_with_step(
@@ -682,7 +682,7 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
                         bad = mid;
                     }
                 }
-                (states, None, Some(e.to_string()))
+                (states, None, Some(Rejection::Integration(e.to_string())))
             }
         }
     }
@@ -690,7 +690,7 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
     /// Propagates one object through the window and finds its passes, or
     /// says why the object failed.
     fn advance(&self, object: &PopObject, sgp4: Option<&Sgp4>, open: &[OpenPass]) -> Advanced {
-        let failed = |reason: String| Advanced {
+        let failed = |reason: Rejection| Advanced {
             outcome: Err(reason),
             samples: 0,
             passes: self
@@ -698,13 +698,15 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
                 .scan(object.norad, &[], open, self.at_run_start, true),
         };
         let Some(step) = step_ms(object.step) else {
-            return failed(format!(
+            return failed(Rejection::Other(format!(
                 "visibility step {} s is not between 1 ms and 1 day",
                 object.step.0
-            ));
+            )));
         };
         let Some(grid) = self.grids.get(&step) else {
-            return failed(format!("no samples cached for step {step} ms"));
+            return failed(Rejection::Other(format!(
+                "no samples cached for step {step} ms"
+            )));
         };
         let (states, next_step_s, failure) = match self.source {
             Source::Numerical(prop) => self.integrate(prop, object, grid),
@@ -724,10 +726,9 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
             .finder
             .scan(object.norad, &nodes, open, self.at_run_start, rejected);
         let reason = match low {
-            Some(low) => Some(format!(
-                "re-entered: below 100 km altitude at {}",
-                states[low].epoch
-            )),
+            Some(low) => Some(Rejection::Reentered {
+                at: states[low].epoch,
+            }),
             None => failure,
         };
         if let Some(reason) = reason {
@@ -750,14 +751,16 @@ impl<I: Integrator, S: Sensor> Window<'_, I, S> {
 fn sgp4_samples(
     sgp4: Option<&Sgp4>,
     grid: &[Sample],
-) -> (Vec<State<Gcrf>>, Option<f64>, Option<String>) {
+) -> (Vec<State<Gcrf>>, Option<f64>, Option<Rejection>) {
     let Some(sgp4) = sgp4 else {
-        return (Vec::new(), None, Some("no elements for SGP4".to_owned()));
+        let reason = Rejection::Sgp4("no elements for SGP4".to_owned());
+        return (Vec::new(), None, Some(reason));
     };
     let mut states = Vec::with_capacity(grid.len());
     for sample in grid {
         let Some(to_gcrf) = sample.to_gcrf else {
-            return (states, None, Some("no TEME rotation cached".to_owned()));
+            let reason = Rejection::Sgp4("no TEME rotation cached".to_owned());
+            return (states, None, Some(reason));
         };
         match sgp4.state_at(sample.epoch) {
             Ok(teme) => {
@@ -768,7 +771,7 @@ fn sgp4_samples(
                     m * teme.velocity_km_s,
                 ));
             }
-            Err(e) => return (states, None, Some(e.to_string())),
+            Err(e) => return (states, None, Some(Rejection::Sgp4(e.to_string()))),
         }
     }
     (states, None, None)

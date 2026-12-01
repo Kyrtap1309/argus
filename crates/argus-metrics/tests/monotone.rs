@@ -7,6 +7,7 @@ use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
+use argus_core::scenario::SensorKind;
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_metrics::{ClassMetrics, compute};
@@ -55,7 +56,7 @@ fn data(classes: &[usize], passes: &[(usize, f64, f64)]) -> RunData {
             .collect(),
         sensors: vec![SensorRecord {
             id: SensorId("A".to_owned()),
-            kind: "radar".to_owned(),
+            kind: SensorKind::Radar,
             latitude: Deg(0.0),
             longitude: Deg(0.0),
             altitude: Km(0.0),

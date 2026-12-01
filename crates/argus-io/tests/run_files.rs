@@ -8,7 +8,8 @@ use argus_core::Epoch;
 use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
-use argus_core::run::{ObjectRecord, RunData, SensorRecord};
+use argus_core::run::{ObjectRecord, Rejection, RunData, SensorRecord};
+use argus_core::scenario::SensorKind;
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_io::run::{RunFileError, RunInfo, Timings, is_run_file, read_run, write_run};
@@ -41,10 +42,10 @@ fn timings(threads: usize) -> Timings {
     }
 }
 
-fn sensor(id: &str, kind: &str, latitude: f64) -> SensorRecord {
+fn sensor(id: &str, kind: SensorKind, latitude: f64) -> SensorRecord {
     SensorRecord {
         id: SensorId(id.to_owned()),
-        kind: kind.to_owned(),
+        kind,
         latitude: Deg(latitude),
         longitude: Deg(20.0),
         altitude: Km(0.1),
@@ -99,12 +100,14 @@ fn data() -> RunData {
                 norad: NoradId(99999),
                 name: Some("DEBRIS".to_owned()),
                 class: OrbitClass::Heo,
-                rejected: Some("SGP4 rejected the elements: eccentricity".to_owned()),
+                rejected: Some(Rejection::Other(
+                    "SGP4 rejected the elements: eccentricity".to_owned(),
+                )),
             },
         ],
         sensors: vec![
-            sensor("alpha", "radar", 10.0),
-            sensor("beta", "optical", -33.5),
+            sensor("alpha", SensorKind::Radar, 10.0),
+            sensor("beta", SensorKind::Optical, -33.5),
         ],
         passes,
     }
@@ -167,6 +170,55 @@ fn unknown_sensor_id_is_an_error() {
         matches!(&err, RunFileError::UnknownSensor { id, .. } if id == "beta"),
         "{err:?}"
     );
+}
+
+#[test]
+fn rejection_reasons_keep_their_text() {
+    let mut data = data();
+    let at = data.start + 3600.25;
+    let reasons = [
+        Rejection::Reentered { at },
+        Rejection::Sgp4("SGP4 rejected the elements: eccentricity".to_owned()),
+        Rejection::Integration("step size underflow".to_owned()),
+    ];
+    for (object, reason) in data.objects.iter_mut().zip(&reasons) {
+        object.rejected = Some(reason.clone());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_run(dir.path(), &info(), &data, &timings(1)).unwrap();
+    let (_, read) = read_run(dir.path()).unwrap();
+    let read: Vec<_> = read.objects.into_iter().map(|o| o.rejected).collect();
+    // A re-entry reads back as one; the file does not say where other
+    // reasons came from.
+    assert_eq!(
+        read,
+        [
+            Some(Rejection::Reentered { at }),
+            Some(Rejection::Other(reasons[1].to_string())),
+            Some(Rejection::Other(reasons[2].to_string())),
+        ]
+    );
+    assert_eq!(
+        reasons[0].to_string(),
+        "re-entered: below 100 km altitude at 2026-12-01T01:00:00.250000000 UTC"
+    );
+}
+
+#[test]
+fn unknown_sensor_kind_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    write_run(dir.path(), &info(), &data(), &timings(1)).unwrap();
+    let path = dir.path().join("run.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let text = text.replacen("\"kind\": \"optical\"", "\"kind\": \"lidar\"", 1);
+    fs::write(&path, text).unwrap();
+    let err = read_run(dir.path()).unwrap_err();
+    assert!(
+        matches!(&err, RunFileError::Invalid { path: p, message }
+            if *p == path && message.contains("beta") && message.contains("lidar")),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("run.json"), "{err}");
 }
 
 #[test]
