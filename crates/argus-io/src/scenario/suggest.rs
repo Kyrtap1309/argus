@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(distance("durration", "duration"), 1);
         assert_eq!(distance("duraton", "duration"), 1);
         assert_eq!(distance("durxtion", "duration"), 1);
-        assert_eq!(distance("nmae", "name"), 1, "a swap is one edit");
+        assert_eq!(distance("nmae", "name"), 1, "a swap is one edit"); // spellchecker:disable-line
         assert_eq!(distance("LOE", "LEO"), 1);
         assert_eq!(distance("kitten", "sitting"), 3);
         assert_eq!(distance("żółw", "żołw"), 1, "characters, not bytes");
@@ -83,7 +83,7 @@ mod tests {
     fn closest_picks_the_nearest_within_the_limit() {
         let keys = ["name", "seed", "start", "duration"];
         assert_eq!(closest("durration", keys), Some("duration"));
-        assert_eq!(closest("strat", keys), Some("start"));
+        assert_eq!(closest("strat", keys), Some("start")); // spellchecker:disable-line
         assert_eq!(closest("sed", keys), Some("seed"));
         assert_eq!(closest("dration", keys), Some("duration"));
         assert_eq!(closest("durxxxon", keys), None, "three edits");

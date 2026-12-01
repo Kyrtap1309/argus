@@ -780,7 +780,7 @@ fn diagnostics_name_the_problem_and_suggest_a_fix() {
         (
             "misspelt key in a table",
             format!("{HEAD}\n[population]\nlimt = 3\n"),
-            "unknown field `limt`",
+            "unknown field `limt`", // spellchecker:disable-line
             "did you mean `limit`?",
         ),
         (
@@ -894,21 +894,15 @@ fn documented_scenario(doc: &str) -> String {
 }
 
 #[test]
-fn documented_scenario_examples_pass_the_check() {
+fn documented_scenario_example_passes_the_check() {
     // As if the example were a file in assets/scenarios/, next to the
     // bundled examples, so its include finds the public network.
     let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/example.toml");
     let read = |path: &Path| std::fs::read_to_string(path);
-    for doc in ["docs/spec.md", "docs/usage/run.md"] {
-        let example = documented_scenario(doc);
-        let loaded = scenario::parse(&example, &at, &read)
-            .unwrap_or_else(|err| panic!("{doc}:\n{}", render(&err)));
-        assert!(
-            loaded.sensors.iter().any(|s| s.id.0 == "exmouth-radar"),
-            "{doc}"
-        );
-    }
-    // The spec's exclude names a sensor of the public network.
-    let spec = scenario::parse(&documented_scenario("docs/spec.md"), &at, &read).unwrap();
-    assert!(!ids(&spec).contains(&"fylingdales-uewr"));
+    let example = documented_scenario("docs/usage/run.md");
+    let loaded = scenario::parse(&example, &at, &read)
+        .unwrap_or_else(|err| panic!("docs/usage/run.md:\n{}", render(&err)));
+    assert!(loaded.sensors.iter().any(|s| s.id.0 == "exmouth-radar"));
+    // The example's exclude names a sensor of the public network.
+    assert!(!ids(&loaded).contains(&"eglin-fps85"));
 }

@@ -5,3 +5,7 @@ uncatalogued = "uncatalogued" # British spelling, used throughout
 
 [default.extend-identifiers]
 CelesTrak = "CelesTrak"
+
+# Deliberate misspellings, e.g. in tests of the "did you mean" suggestions.
+[default]
+extend-ignore-re = ["(?Rm)^.*// spellchecker:disable-line$"]
