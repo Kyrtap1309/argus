@@ -208,7 +208,7 @@ fn parse_with(main: &str, files: &[(&str, &str)]) -> Result<scenario::Scenario, 
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))
     };
-    scenario::parse(main, Path::new("dir/main.toml"), &read)
+    scenario::parse(main, &Path::new("dir").join("main.toml"), &read)
 }
 
 fn render(err: &ScenarioError) -> String {
