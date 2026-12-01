@@ -198,8 +198,9 @@ source = "https://…"                 # optional attribution
 - The scenario hash (SHA-256 over the canonical JSON of the resolved
   scenario) ignores formatting and include layout.
 - Engine settings change output bytes, so they live in the scenario, which
-  is hashed, and not on the command line. The pass-boundary tolerance is
-  fixed at 1 s (§3.6).
+  is hashed, and not on the command line. They are checked when the
+  scenario is loaded, with the engine's checks: every step at most a day and
+  dividing the window. The pass-boundary tolerance is fixed at 1 s (§3.6).
 
 ### 3.4 External data
 
@@ -230,9 +231,8 @@ independent of the ESA orbit classes used in reports. Between samples the
 state is interpolated by cubic Hermite in GCRF, using position and velocity
 at both ends, and rotated to ITRF with the Earth's rotation. Pass
 boundaries are refined by bisection to 1 s, a fixed tolerance that is not
-a scenario key. Where neither end of
-an interval is visible but the elevation rate rises at the start and falls
-at the end, a peak search (golden section for the elevation maximum) finds
+a scenario key. Where neither end of an interval is visible but the
+elevation rate rises at the start and falls at the end, a peak search (golden section for the elevation maximum) finds
 hidden passes that the samples miss (ADR 0013). A pass open at the end
 of a window continues in the next, so a pass is recorded once. Geometric
 sensor model: elevation mask, maximum range, azimuth/elevation field of

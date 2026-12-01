@@ -18,6 +18,9 @@ pub use env::Environment;
 pub use error::AstroError;
 pub use frames::AniseFrame;
 pub use numerical::{in_earth_shadow, in_earth_shadow_unit};
-pub use population::{EngineConfig, PopObject, Population, SampleSteps, WindowOutput, WindowStats};
+pub use population::{
+    EngineConfig, LEO_MIN_REV_PER_DAY, PopObject, Population, SampleSteps, WindowOutput,
+    WindowStats,
+};
 pub use site::{Look, Site};
 pub use visibility::SiteGeometry;

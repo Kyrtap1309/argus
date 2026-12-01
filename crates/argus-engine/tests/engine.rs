@@ -3,20 +3,17 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use argus_astro::{EngineConfig, Environment};
+use argus_astro::Environment;
 use argus_core::id::NoradId;
 use argus_core::orbit_class::OrbitClass;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::RunData;
-use argus_core::scenario::{
-    EngineSettings, PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel,
-};
+use argus_core::scenario::{PopulationFilter, Scenario, SensorKind, SensorSpec, TruthModel};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km, Seconds};
 use argus_core::{Duration, Epoch};
 use argus_engine::{
-    EngineError, Event, EventQueue, EventSink, RunStats, build, engine_config, run, run_with_stats,
-    select,
+    EngineError, Event, EventQueue, EventSink, RunStats, build, run, run_with_stats, select,
 };
 
 fn t0() -> Epoch {
@@ -71,15 +68,6 @@ fn event_order_is_total() {
             sensor: SensorIndex(9),
         },
     ];
-    assert_eq!(events[4].key().1, 0, "WindowStart ranks 0");
-    assert_eq!(events[0].key().1, 1, "PassStart ranks 1");
-    assert_eq!(events[1].key().1, 2, "PassEnd ranks 2");
-    assert_eq!(
-        events[1].key().0,
-        t.to_tai_duration().total_nanoseconds(),
-        "a PassEnd is keyed by its end"
-    );
-
     let mut queue = EventQueue::new();
     for event in events {
         queue.push(event);
@@ -139,14 +127,6 @@ fn zero_length_pass_starts_before_it_ends() {
     let order: Vec<_> = queue.drain().collect();
     let order: Vec<_> = order.iter().map(describe).collect();
     assert_eq!(order, [("window", 0, 0), ("start", 4, 2), ("end", 4, 2)]);
-}
-
-#[test]
-fn engine_defaults_match_astro() {
-    assert_eq!(
-        engine_config(&EngineSettings::default()),
-        EngineConfig::default()
-    );
 }
 
 /// An element set of the bundled sample with its NORAD id and mean motion

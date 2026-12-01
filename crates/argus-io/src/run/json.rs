@@ -9,8 +9,9 @@ use argus_core::units::{Deg, Km};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use super::{RunFileError, RunInfo, Timings, epoch, tai_ns};
+use super::{RunFileError, RunInfo, Timings, tai_ns};
 use crate::scenario::Scenario;
+use crate::time::from_file_time as epoch;
 
 /// `run.json` as written. Fields are written in this order.
 #[derive(Serialize)]
@@ -68,7 +69,7 @@ impl Serialize for ScenarioOut<'_> {
 }
 
 /// `value` as pretty-printed JSON with a final newline.
-fn pretty<T: Serialize>(path: &Path, value: &T) -> Result<Vec<u8>, RunFileError> {
+pub(crate) fn pretty<T: Serialize>(path: &Path, value: &T) -> Result<Vec<u8>, RunFileError> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(|source| RunFileError::Json {
         path: path.to_path_buf(),
         source,

@@ -370,7 +370,8 @@ fn run_rejects_zero_threads_as_usage() {
     argus()
         .args(["run", "x.toml", "--threads", "0"])
         .assert()
-        .code(2);
+        .code(2)
+        .stderr(contains("'--threads <N>': 0 is not in 1.."));
 }
 
 #[test]
@@ -378,7 +379,9 @@ fn report_out_requires_compare() {
     argus()
         .args(["report", "some-run", "--out", "x"])
         .assert()
-        .code(2);
+        .code(2)
+        .stderr(contains("required arguments were not provided"))
+        .stderr(contains("--compare"));
 }
 
 #[test]

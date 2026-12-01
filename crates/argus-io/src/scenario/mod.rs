@@ -9,7 +9,7 @@
 //! The resolved scenario carries [`Scenario::sha256`], the SHA-256 of its
 //! canonical JSON, so formatting and include layout do not change it.
 
-mod duration;
+pub(crate) mod duration;
 mod error;
 mod resolve;
 mod schema;
@@ -22,8 +22,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub(crate) use argus_core::scenario::defaults;
 pub use argus_core::scenario::{
-    CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineSettings, PopulationFilter, Scenario, SensorKind,
-    SensorSpec, SensorSpecProblem, TruthModel,
+    CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineField, EngineSettings, EngineSettingsProblem,
+    PopulationFilter, Scenario, SensorKind, SensorSpec, SensorSpecProblem, TruthModel,
 };
 pub use error::{ScenarioError, ScenarioErrorKind};
 
@@ -120,7 +120,7 @@ pub struct StartOutOfRange(pub Epoch);
 
 /// `epoch` as `i64` TAI nanoseconds since J1900, the time format of files.
 pub(crate) fn tai_ns(epoch: Epoch) -> Result<i64, StartOutOfRange> {
-    i64::try_from(epoch.to_tai_duration().total_nanoseconds()).map_err(|_| StartOutOfRange(epoch))
+    crate::time::file_time(epoch).ok_or(StartOutOfRange(epoch))
 }
 
 /// Reads the scenario at `path` and the network files it includes.
@@ -159,7 +159,6 @@ mod wire {
     use argus_core::orbit_class::OrbitClass;
     use argus_core::sensor::SensorId;
     use argus_core::units::{Deg, Km, Seconds};
-    use argus_core::{Duration, Epoch};
     use serde::{Deserialize, Serialize};
 
     use super::{EngineSettings, PopulationFilter, StartOutOfRange, tai_ns};
@@ -401,9 +400,7 @@ mod wire {
             let mut scenario = super::Scenario {
                 name: w.name,
                 seed: w.seed,
-                start: Epoch::from_tai_duration(Duration::from_total_nanoseconds(i128::from(
-                    w.start_tai_ns,
-                ))),
+                start: crate::time::from_file_time(w.start_tai_ns),
                 duration: Seconds(w.duration_s),
                 catalog: w.catalog.into(),
                 population: PopulationFilter {

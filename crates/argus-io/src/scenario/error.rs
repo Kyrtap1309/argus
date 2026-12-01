@@ -24,6 +24,8 @@ pub enum ScenarioErrorKind {
     DuplicateSensor,
     /// `exclude` names a sensor that no included network defines.
     UnknownExclude,
+    /// `exclude` names the same sensor twice.
+    DuplicateExclude,
     /// A latitude outside ±90°.
     Latitude,
     /// A longitude outside −180° to 360°.
@@ -36,8 +38,13 @@ pub enum ScenarioErrorKind {
     Start,
     /// An unknown orbit-class code.
     OrbitClass,
+    /// A `[population]` filter that selects nothing: `limit = 0` or an
+    /// empty list.
+    EmptyPopulation,
     /// The `[engine]` window is not a whole number of a sample step.
     EngineWindow,
+    /// An `[engine]` sample step longer than a day.
+    EngineStep,
     /// An invalid `[catalog]` table.
     Catalog,
     /// No sensor is left after includes, excludes and inline sensors.
@@ -60,13 +67,16 @@ impl ScenarioErrorKind {
             Self::NestedInclude => "argus::scenario::nested_include",
             Self::DuplicateSensor => "argus::scenario::duplicate_sensor",
             Self::UnknownExclude => "argus::scenario::unknown_exclude",
+            Self::DuplicateExclude => "argus::scenario::duplicate_exclude",
             Self::Latitude => "argus::scenario::latitude",
             Self::Longitude => "argus::scenario::longitude",
             Self::SunElevationOnRadar => "argus::scenario::sun_elevation_on_radar",
             Self::Duration => "argus::scenario::duration",
             Self::Start => "argus::scenario::start",
             Self::OrbitClass => "argus::scenario::orbit_class",
+            Self::EmptyPopulation => "argus::scenario::empty_population",
             Self::EngineWindow => "argus::scenario::engine_window",
+            Self::EngineStep => "argus::scenario::engine_step",
             Self::Catalog => "argus::scenario::catalog",
             Self::NoSensors => "argus::scenario::no_sensors",
             Self::NonFinite => "argus::scenario::non_finite",

@@ -19,6 +19,7 @@ use super::{
     DataError, Http, HttpError, HttpResponse, Manifest, PinnedFile, Snapshot, SnapshotKind,
     SpaceTrackCredentials, save_snapshot, sha256_file,
 };
+use crate::time::utc;
 
 /// The NAIF high-precision Earth-orientation kernel.
 pub const EARTH_ORIENTATION_URL: &str =
@@ -67,8 +68,8 @@ pub enum FetchError {
     /// not passed.
     #[error(
         "`{url}` was last requested at {}; the provider allows the next request at {}",
-        utc_text(*last_attempt),
-        utc_text(*next_allowed)
+        utc(*last_attempt),
+        utc(*next_allowed)
     )]
     TooSoon {
         /// The URL that was not requested.
@@ -195,7 +196,7 @@ impl FetchLog {
             last_attempt: self
                 .last_attempt
                 .iter()
-                .map(|(url, at)| (url.clone(), utc_text(*at)))
+                .map(|(url, at)| (url.clone(), utc(*at)))
                 .collect(),
         };
         let text = toml::to_string(&file).map_err(|e| DataError::FetchLog {
@@ -564,12 +565,6 @@ fn login_failed(body: &[u8]) -> bool {
 /// [`FetchError::InvalidBody`] messages.
 fn blocked_until(next_allowed: Option<Epoch>) -> String {
     next_allowed.map_or_else(String::new, |at| {
-        format!("; the provider is blocked until {}", utc_text(at))
+        format!("; the provider is blocked until {}", utc(at))
     })
-}
-
-/// `YYYY-MM-DDTHH:MM:SSZ` in UTC.
-fn utc_text(epoch: Epoch) -> String {
-    let (y, mo, d, h, mi, s, _) = epoch.to_gregorian_utc();
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }

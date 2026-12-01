@@ -54,8 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inline sensors, population filters and `[engine]` settings, checked with
   errors located in the offending file, and a SHA-256 over the resolved
   scenario. Sensor values (mask, range, sector, band, Sun limit, finite
-  numbers) are checked on load with the same checks the sensor models
-  apply, so `argus scenario check` reports them at their line.
+  numbers) and `[engine]` settings are checked on load with the same
+  checks the sensor models and the engine apply, so `argus scenario check`
+  reports them at their line.
 - Sensor networks `assets/networks/public.toml` (twelve publicly documented
   US Space Surveillance Network sites, approximate, with sources) and
   `assets/networks/test.toml` (the 20 benchmark radars), and the example
@@ -80,18 +81,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   boundaries, missed passes, interpolation and the optical constraints.
 - CI checks the bundled scenarios and compares the run files of 1 and 4
   threads on Linux, Windows and macOS.
-
-### Changed
-
-- The performance gate measures the full run as `argus run` does it
-  (engine, run files, metrics and report): 120.8 s on 8 threads for 40k
-  objects over 7 days (ADR 0016).
-- A run directory's `run.json` is written last, after removing an earlier
-  one, so a run that fails part-way is not taken for a complete run.
-- The specification settles the M1b decisions: initial truth states from
-  SGP4 at the run start, the pass-finding method and the sample steps,
-  engine settings in the hashed scenario rather than on the command line,
-  the run directory layout with `timings.json` as its only
-  non-deterministic file, and the `argus-metrics` crate.
 
 [Unreleased]: https://github.com/Kyrtap1309/argus/commits/main

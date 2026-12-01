@@ -54,9 +54,9 @@ pub(crate) struct RawCatalog {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawPopulation {
-    pub(crate) classes: Option<Vec<Spanned<String>>>,
-    pub(crate) norad: Option<Vec<u64>>,
-    pub(crate) limit: Option<usize>,
+    pub(crate) classes: Option<Spanned<Vec<Spanned<String>>>>,
+    pub(crate) norad: Option<Spanned<Vec<u64>>>,
+    pub(crate) limit: Option<Spanned<usize>>,
 }
 
 #[derive(Debug, Deserialize)]

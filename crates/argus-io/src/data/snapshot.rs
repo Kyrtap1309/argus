@@ -9,7 +9,7 @@ use super::DataError;
 use super::verify::sha256_bytes;
 
 /// The subdirectory of the data directory that holds snapshots.
-pub(super) const SNAPSHOT_DIR: &str = "snapshots";
+pub(crate) const SNAPSHOT_DIR: &str = "snapshots";
 
 /// The length of a stamp, `YYYYMMDDTHHMMZ`.
 const STAMP_LEN: usize = 14;

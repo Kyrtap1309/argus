@@ -99,8 +99,8 @@ Details:
   above 11.25 rev/day, `geo` at or below 1.1 rev/day, `meo` in between),
   pass boundaries are bisected to 1 s, and the peak search finds short
   passes that fall between samples
-  ([ADR 0013](../adr/0013-visibility-sampling.md)). Every step must divide
-  the window. These settings change the results, so they are part of the
+  ([ADR 0013](../adr/0013-visibility-sampling.md)). Every step must be at
+  most a day and divide the window. These settings change the results, so they are part of the
   scenario and its hash and are not command-line options.
 - **Sensors.** A radar sees a target above its elevation mask, within its
   range, its azimuth sector and its elevation band. An optical sensor also
@@ -123,14 +123,16 @@ data directory, and checks:
 - `start`: a time hifitime can parse, within the range of a file time
   (about 1608 to 2192);
 - `duration`, `window` and the steps: a positive whole number and a unit;
-  every step divides the window;
+  every step is at most a day and divides the window, the checks the engine
+  applies;
 - `[catalog]`: `snapshot` is `"sample"` or a plain file name (no path);
   `sha256`, if given, is 64 hexadecimal digits and is not used with the
   sample;
-- `[population]`: every class is an ESA orbit class code;
+- `[population]`: every class is an ESA orbit class code, `classes` and
+  `norad` are not empty lists, and `limit` is positive;
 - `[network]`: every include can be read (relative to the including
   file), no network file has a `[network]` table of its own, and every
-  `exclude` names an included sensor;
+  `exclude` names an included sensor, once;
 - sensor ids are unique across the scenario and its networks, and at least
   one sensor is left;
 - each sensor's values, with the checks the sensor models apply when
@@ -202,12 +204,13 @@ Informational lines (the scenario summary and the wall time) go to
 standard error; `--quiet` drops them.
 
 - `--out DIR` names the run directory. Without it, the run goes to
-  `runs/<name>-<UTC time of the run, YYYYMMDDTHHMMSSZ>`, relative to the
+  `runs/<name>-<UTC time the command started, YYYYMMDDTHHMMSSZ>`, relative to the
   current directory, where `<name>` is the scenario name in lowercase ASCII
   letters and digits joined by `-`.
 - An existing output directory is refused. `--force` replaces it, but only
-  if it is empty or is an Argus run directory (it holds `run.json`), and
-  never if it is the current directory or contains it. The whole directory
+  if it is empty, is an Argus run directory (it holds `run.json`) or holds
+  only what a failed run left, and never if it is the current directory
+  or contains it. The whole directory
   is removed first, including any `compare-*` comparisons that
   `argus report` wrote into it.
 - `--threads N` sets the number of worker threads (default: one per CPU).

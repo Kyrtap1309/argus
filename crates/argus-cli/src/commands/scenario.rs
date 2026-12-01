@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use argus_core::Epoch;
 use argus_io::scenario::Scenario;
+use argus_io::time::utc;
 use clap::{Args, Subcommand};
 
 use super::Out;
@@ -70,10 +70,4 @@ pub(crate) fn period(scenario: &Scenario) -> String {
         utc(scenario.start),
         utc(scenario.start + scenario.duration.0)
     )
-}
-
-/// `time` in UTC, ISO 8601 to the second (truncated).
-fn utc(time: Epoch) -> String {
-    let (year, month, day, hour, minute, second, _) = time.to_gregorian_utc();
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }

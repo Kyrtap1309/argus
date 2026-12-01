@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use argus_astro::AstroError;
 use argus_engine::EngineError;
-use argus_io::catalog::CatalogError;
+use argus_io::catalog::{CatalogError, ResolveError};
 use argus_io::data::{DataError, FetchError, SnapshotKind};
 use argus_io::run::RunFileError;
 use argus_io::scenario::ScenarioError;
@@ -89,23 +89,9 @@ pub(crate) enum CliError {
         /// The underlying I/O error.
         source: std::io::Error,
     },
-    /// The scenario's catalog snapshot is not in the data directory.
-    #[error("catalog snapshot `{}` does not exist", .0.display())]
-    MissingCatalogSnapshot(PathBuf),
-    /// The scenario's catalog snapshot names something other than a file
-    /// in the snapshot directory.
-    #[error("catalog snapshot `{0}` is not a file name")]
-    SnapshotName(String),
-    /// The catalog snapshot's contents do not match the scenario's sha256.
-    #[error("catalog snapshot `{file}` has sha256 {actual}, but the scenario expects {expected}")]
-    CatalogHash {
-        /// The snapshot file name.
-        file: String,
-        /// The scenario's `sha256`.
-        expected: String,
-        /// The file's SHA-256.
-        actual: String,
-    },
+    /// The scenario's catalog cannot be had.
+    #[error(transparent)]
+    ScenarioCatalog(#[from] ResolveError),
     /// The worker thread pool could not be started.
     #[error("cannot start {threads} worker threads: {reason}")]
     Threads {
@@ -148,13 +134,17 @@ impl Diagnostic for CliError {
     fn help<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
         let help = match self {
             Self::Scenario(e) => return e.help(),
-            Self::MissingCatalogSnapshot(_) => "run `argus data fetch catalog` and set the \
+            Self::ScenarioCatalog(ResolveError::MissingSnapshot(_)) => {
+                "run `argus data fetch catalog` and set the \
                 scenario's `snapshot` to the new file's name, or copy the file into the \
                 `snapshots` directory"
-                .to_owned(),
-            Self::CatalogHash { .. } => "the snapshot changed since the scenario was written: \
+                    .to_owned()
+            }
+            Self::ScenarioCatalog(ResolveError::Hash { .. }) => {
+                "the snapshot changed since the scenario was written: \
                 restore the original file, or update the scenario's `sha256`"
-                .to_owned(),
+                    .to_owned()
+            }
             Self::OutExists(_) => "choose another `--out`, or pass `--force`".to_owned(),
             Self::NotRunDir(_) => "if it is left over from a failed run, delete it; otherwise \
                 choose another `--out`"

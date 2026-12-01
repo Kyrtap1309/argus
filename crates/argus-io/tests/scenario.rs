@@ -612,6 +612,58 @@ fn cases() -> Vec<Case> {
             kind: ScenarioErrorKind::EngineWindow,
             at: vec![("main.toml", "geo", "\"7m\"")],
         },
+        Case {
+            name: "step longer than a day",
+            main: format!("{HEAD}\n[engine]\nwindow = \"2d\"\nstep = {{ geo = \"2d\" }}\n"),
+            files: vec![],
+            kind: ScenarioErrorKind::EngineStep,
+            at: vec![("main.toml", "geo", "\"2d\"")],
+        },
+        Case {
+            name: "snapshot named `.`",
+            main: HEAD.replace("snapshot = \"sample\"", "snapshot = \".\""),
+            files: vec![],
+            kind: ScenarioErrorKind::Catalog,
+            at: vec![("main.toml", "snapshot", "\".\"")],
+        },
+        Case {
+            name: "population limit of zero",
+            main: format!("{HEAD}\n[population]\nlimit = 0\n"),
+            files: vec![],
+            kind: ScenarioErrorKind::EmptyPopulation,
+            at: vec![("main.toml", "limit", "0")],
+        },
+        Case {
+            name: "empty norad list",
+            main: format!("{HEAD}\n[population]\nnorad = []\n"),
+            files: vec![],
+            kind: ScenarioErrorKind::EmptyPopulation,
+            at: vec![("main.toml", "norad", "[]")],
+        },
+        Case {
+            name: "empty classes list",
+            main: format!("{HEAD}\n[population]\nclasses = []\n"),
+            files: vec![],
+            kind: ScenarioErrorKind::EmptyPopulation,
+            at: vec![("main.toml", "classes", "[]")],
+        },
+        Case {
+            name: "exclude names a sensor twice",
+            main: format!(
+                "{HEAD}\n[network]\ninclude = [\"net.toml\"]\nexclude = [\"n1\", \"n1\"]\n"
+            ),
+            files: vec![(
+                "net.toml",
+                network(&format!(
+                    "{}{}",
+                    sensor("n1", "radar", ""),
+                    sensor("n2", "radar", "")
+                )),
+            )],
+            kind: ScenarioErrorKind::DuplicateExclude,
+            // The repeat, not the misleading "no included network defines".
+            at: vec![("main.toml", "exclude = [\"n1\", ", "\"n1\"]")],
+        },
     ]
 }
 
@@ -675,6 +727,37 @@ fn every_sensor_problem_is_labelled() {
             ("not positive".to_owned(), at("-1.0")),
             ("zero width".to_owned(), at("[10.0") + 1),
         ]
+    );
+}
+
+#[test]
+fn core_checks_keep_their_scenario_wording() {
+    let help =
+        |err: &ScenarioError| miette::Diagnostic::help(err).map_or_default(|h| h.to_string());
+    let radar = format!(
+        "{HEAD}{}",
+        sensor("s1", "radar", "sun_elevation_max_deg = -6.0\n")
+    );
+    let err = parse_with(&radar, &[]).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "sensor `s1`: sun_elevation_max_deg applies only to optical sensors"
+    );
+    assert_eq!(
+        help(&err),
+        "remove sun_elevation_max_deg, or set kind = \"optical\""
+    );
+
+    let engine = format!(
+        "{HEAD}{}\n[engine]\nwindow = \"2d\"\nstep = {{ leo = \"7s\", geo = \"2d\" }}\n",
+        sensor("s1", "radar", "")
+    );
+    let err = parse_with(&engine, &[]).unwrap_err();
+    assert_eq!(err.kind(), ScenarioErrorKind::EngineWindow);
+    assert_eq!(
+        err.to_string(),
+        "the engine window 2d is not a whole multiple of the LEO step 7s; \
+         the engine GEO step 2d is longer than a day"
     );
 }
 

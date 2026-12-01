@@ -11,7 +11,7 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, RunData, SensorRecord};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
-use argus_io::run::{RunFileError, RunInfo, Timings, read_run, write_run};
+use argus_io::run::{RunFileError, RunInfo, Timings, is_run_file, read_run, write_run};
 use argus_io::scenario::{self, Scenario};
 
 fn scenario() -> Scenario {
@@ -213,19 +213,27 @@ fn failed_write_leaves_no_run_json() {
 
 #[test]
 fn run_json_is_written_last() {
+    // The last file before run.json cannot be written (a directory is in
+    // its way), so run.json must not be written either.
     let dir = tempfile::tempdir().unwrap();
-    write_run(dir.path(), &info(), &data(), &timings(1)).unwrap();
-    let modified = |name: &str| {
-        std::fs::metadata(dir.path().join(name))
-            .unwrap()
-            .modified()
-            .unwrap()
-    };
-    for name in ["objects.parquet", "passes.parquet", "timings.json"] {
-        assert!(
-            modified(name) <= modified("run.json"),
-            "{name} after run.json"
-        );
+    fs::create_dir(dir.path().join("timings.json")).unwrap();
+    write_run(dir.path(), &info(), &data(), &timings(1)).unwrap_err();
+    assert!(dir.path().join("objects.parquet").is_file());
+    assert!(!dir.path().join("run.json").exists());
+}
+
+#[test]
+fn temporary_files_of_run_files_are_run_files() {
+    assert!(is_run_file("objects.parquet"));
+    assert!(is_run_file(".run.json.7.tmp"));
+    for name in [
+        ".objects.parquet.tmp",
+        ".objects.parquet.12a.tmp",
+        ".other.json.1.tmp",
+        "objects.parquet.1.tmp",
+        "notes.txt",
+    ] {
+        assert!(!is_run_file(name), "{name}");
     }
 }
 

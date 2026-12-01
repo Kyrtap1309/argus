@@ -211,6 +211,8 @@ fn compare_warns_on_start_and_engine_differences() {
     let m = metrics();
     let report = render_compare((&a, &m), (&b, &m));
     assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
+    assert!(report.warnings[0].starts_with("The start times differ"));
+    assert!(report.warnings[1].starts_with("The engine settings differ"));
 }
 
 #[test]

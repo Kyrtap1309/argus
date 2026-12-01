@@ -6,9 +6,9 @@
 //! steps and the peak search, and **R**, the reference, with every step
 //! 1 s. A pass of R is matched by a configuration that has a pass of the
 //! same object over the same sensor that overlaps it or is within the
-//! boundary tolerance of it. Depending on B's
-//! result, a fourth configuration **C** tries a doubled LEO step (B misses
-//! at most 0.1 %) or a halved one (B misses more than 1 %).
+//! boundary tolerance of it. Depending on B's result, a fourth
+//! configuration **C** tries a doubled LEO step (B misses at most 0.1 %) or
+//! a halved one (B misses more than 1 %).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -16,16 +16,17 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use argus_astro::numerical::NumericalPropagator;
-use argus_astro::{EngineConfig, Environment, Population, SampleSteps};
+use argus_astro::{EngineConfig, Environment, LEO_MIN_REV_PER_DAY, Population, SampleSteps};
 use argus_core::pass::Pass;
 use argus_core::scenario::PopulationFilter;
 use argus_core::sensor::Sensor as _;
 use argus_core::units::Seconds;
 use argus_io::data::{SnapshotKind, latest_snapshot, resolve_dir};
+use argus_io::run::cpu_model;
 use argus_sensors::AnySensor;
 
 use crate::bench_gate::{
-    MAX_RANGE_KM, MIN_ELEVATION_DEG, SITES, cpu_model, environment, sensors, start, workspace_root,
+    MAX_RANGE_KM, MIN_ELEVATION_DEG, SITES, environment, sensors, start, workspace_root,
 };
 
 /// The default number of LEO objects.
@@ -160,15 +161,9 @@ fn duration_s(pass: &Pass) -> f64 {
     (pass.end - pass.start).to_seconds()
 }
 
-/// Whether an orbit of `rev_per_day` gets the LEO step. Asks
-/// [`SampleSteps::for_mean_motion`] so the band edge has one definition.
+/// Whether an orbit of `rev_per_day` gets the LEO step.
 fn is_leo(rev_per_day: f64) -> bool {
-    let probe = SampleSteps {
-        leo: Seconds(1.0),
-        meo: Seconds(2.0),
-        geo: Seconds(3.0),
-    };
-    probe.for_mean_motion(rev_per_day).0 < 1.5
+    rev_per_day > LEO_MIN_REV_PER_DAY
 }
 
 /// The catalog to read: `--catalog`, else the latest Space-Track snapshot,

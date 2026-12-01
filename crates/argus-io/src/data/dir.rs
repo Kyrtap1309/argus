@@ -24,6 +24,25 @@ pub struct DataFiles {
     pub earth_orientation: PathBuf,
 }
 
+impl DataFiles {
+    /// The file name and SHA-256 of each file, as a run records them.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError`] if a file cannot be read.
+    pub fn hashes(&self) -> Result<Vec<(String, String)>, DataError> {
+        [&self.de440s, &self.pck, &self.earth_orientation]
+            .into_iter()
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                Ok((name, super::sha256_file(path)?))
+            })
+            .collect()
+    }
+}
+
 /// Resolves the data directory: `cli`, then `ARGUS_DATA_DIR`, then the
 /// platform data directory.
 ///

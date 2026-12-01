@@ -11,3 +11,4 @@ pub mod run;
 pub mod scenario;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod time;

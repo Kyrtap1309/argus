@@ -26,8 +26,7 @@ the background population, or the budget is revised.
   drag, Sun and Moon, SRP) with DOP853.
 - **Visibility.** Visibility is sampled on the coarse steps only: LEO 20 s,
   MEO 120 s, GEO and above 600 s. Bisection of pass boundaries to 1 s is M1b,
-  so the gate does not include it (it does since the 2026-12-01
-  amendment).
+  so the gate did not include it (added by the 2026-12-01 amendment).
 - **Threads.** It runs itself again as a child process with 8 and with 20
   rayon threads. The wall time covers SGP4 initialisation and every window,
   not data loading.

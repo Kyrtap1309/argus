@@ -21,8 +21,8 @@ use argus_core::scenario::{CatalogRef, Scenario};
 use argus_core::sensor::SensorId;
 use argus_core::units::{Deg, Km};
 use argus_engine::Event;
-use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir, sha256_file};
-use argus_io::run::{RunInfo, Timings, write_run};
+use argus_io::data::{Manifest, SnapshotKind, latest_snapshot, locate, resolve_dir};
+use argus_io::run::{RunInfo, Timings, cpu_model, write_run};
 use argus_sensors::{AnySensor, FieldOfRegard, Radar};
 use serde_json::{Value, json};
 
@@ -291,15 +291,6 @@ fn catalog_path(options: &Options, data_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// The CPU model from `/proc/cpuinfo`, if available.
-pub(crate) fn cpu_model() -> Option<String> {
-    let text = fs::read_to_string("/proc/cpuinfo").ok()?;
-    text.lines()
-        .filter_map(|line| line.split_once(':'))
-        .find(|(key, _)| key.trim() == "model name")
-        .map(|(_, value)| value.trim().to_owned())
-}
-
 /// Why the gate refuses to run, if it does: the full gate (not `--quick`)
 /// times nothing meaningful in a `debug` build, so it names the release
 /// command with the same flags instead.
@@ -478,15 +469,7 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
     let files = locate(&data_dir, &Manifest::bundled()).map_err(|e| e.to_string())?;
     let env = Environment::load(&files.de440s, &files.pck, &files.earth_orientation)
         .map_err(|e| e.to_string())?;
-    let data_files = [&files.de440s, &files.pck, &files.earth_orientation]
-        .into_iter()
-        .map(|path| {
-            Ok((
-                file_name(path),
-                sha256_file(path).map_err(|e| e.to_string())?,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let data_files = files.hashes().map_err(|e| e.to_string())?;
     let catalog_path = catalog_path(options, &data_dir)?;
     let catalog = argus_io::catalog::load(&catalog_path).map_err(|e| e.to_string())?;
     let population = top_up(&catalog.elements, config.objects);
@@ -523,19 +506,14 @@ fn run_in_process(options: &Options, threads: usize) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         let (data, stats) = argus_engine::run_with_stats(prepared, &env, &mut |_: &Event| {})
             .map_err(|e| e.to_string())?;
-        let timings = Timings {
-            wall_s: started.elapsed().as_secs_f64(),
-            threads,
-            cpu: cpu_model(),
-            os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        };
+        let timings = Timings::on_this_host(started.elapsed().as_secs_f64(), threads);
         let metrics = argus_metrics::compute(&data);
         let report = argus_io::report::render(&info, &metrics);
         write_run(out_dir.path(), &info, &data, &timings).map_err(|e| e.to_string())?;
         argus_io::report::write_report(out_dir.path(), &metrics, &report)
             .map_err(|e| e.to_string())?;
         Ok(Counts {
-            rejected: data.objects.iter().filter(|o| o.rejected.is_some()).count(),
+            rejected: metrics.rejected,
             samples: stats.samples,
             passes: data.passes.len(),
         })

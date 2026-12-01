@@ -6,7 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::data::sha256_bytes;
+use crate::data::{SNAPSHOT_DIR, sha256_bytes};
+use crate::scenario::CatalogRef;
 
 /// A loaded catalog.
 #[derive(Debug, Clone)]
@@ -61,7 +62,11 @@ pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
     parse(&bytes, path)
 }
 
-/// The bundled 100-object CelesTrak sample, built into the binary.
+/// The file name of the bundled sample, as `run.json` records it.
+pub const SAMPLE_FILE: &str = "celestrak-sample.json";
+
+/// The bundled 100-object CelesTrak sample, built into the binary; the
+/// file is [`SAMPLE_FILE`].
 const SAMPLE: &[u8] = include_bytes!("../../../assets/catalog/celestrak-sample.json");
 
 /// The bundled 100-object CelesTrak sample (`snapshot = "sample"` in a
@@ -74,7 +79,7 @@ const SAMPLE: &[u8] = include_bytes!("../../../assets/catalog/celestrak-sample.j
 /// [`CatalogError::Parse`] only if the bundled file were invalid, which
 /// the tests rule out.
 pub fn bundled_sample() -> Result<Catalog, CatalogError> {
-    parse(SAMPLE, Path::new("assets/catalog/celestrak-sample.json"))
+    parse(SAMPLE, &Path::new("assets/catalog").join(SAMPLE_FILE))
 }
 
 /// Parses an OMM JSON catalog held in memory, as [`load`] does; `path` only
@@ -111,4 +116,72 @@ pub fn parse(bytes: &[u8], path: &Path) -> Result<Catalog, CatalogError> {
         sha256,
         path: path.to_path_buf(),
     })
+}
+
+/// Whether `name` names a file directly in the snapshot directory: not
+/// empty, no path separator, and not `.` or `..`. Scenario loading and
+/// [`resolve`] both apply it, so a snapshot can never be read from
+/// elsewhere.
+#[must_use]
+pub fn is_snapshot_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
+}
+
+/// Why a scenario's catalog cannot be had.
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError {
+    /// The snapshot is not a plain file name ([`is_snapshot_name`]).
+    #[error("catalog snapshot `{0}` is not a file name")]
+    SnapshotName(String),
+    /// The snapshot is not in the data directory.
+    #[error("catalog snapshot `{}` does not exist", .0.display())]
+    MissingSnapshot(PathBuf),
+    /// The snapshot cannot be loaded.
+    #[error(transparent)]
+    Load(#[from] CatalogError),
+    /// The snapshot's contents do not match the scenario's `sha256`.
+    #[error("catalog snapshot `{file}` has sha256 {actual}, but the scenario expects {expected}")]
+    Hash {
+        /// The snapshot file name.
+        file: String,
+        /// The scenario's `sha256`.
+        expected: String,
+        /// The file's SHA-256.
+        actual: String,
+    },
+}
+
+/// Loads the catalog a scenario names: the bundled sample, or a snapshot
+/// in `data_dir`, checked against the scenario's `sha256` if it gives one.
+/// Returns it with the file name `run.json` records.
+///
+/// # Errors
+///
+/// [`ResolveError`] if the snapshot name is not a file name (a scenario
+/// built in code is not checked by the loader), the file is absent or
+/// unreadable, or its SHA-256 differs.
+pub fn resolve(catalog: &CatalogRef, data_dir: &Path) -> Result<(Catalog, String), ResolveError> {
+    match catalog {
+        CatalogRef::Sample => Ok((bundled_sample()?, SAMPLE_FILE.to_owned())),
+        CatalogRef::Snapshot { file, sha256 } => {
+            if !is_snapshot_name(file) {
+                return Err(ResolveError::SnapshotName(file.clone()));
+            }
+            let path = data_dir.join(SNAPSHOT_DIR).join(file);
+            if !path.is_file() {
+                return Err(ResolveError::MissingSnapshot(path));
+            }
+            let catalog = load(&path)?;
+            if let Some(expected) = sha256
+                && !expected.eq_ignore_ascii_case(&catalog.sha256)
+            {
+                return Err(ResolveError::Hash {
+                    file: file.clone(),
+                    expected: expected.clone(),
+                    actual: catalog.sha256,
+                });
+            }
+            Ok((catalog, file.clone()))
+        }
+    }
 }

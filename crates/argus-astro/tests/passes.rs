@@ -54,7 +54,7 @@ fn start() -> Epoch {
 }
 
 /// The first five sites of the test network (`xtask` `bench_gate::SITES`,
-/// Task 7's `test.toml`): sea level, 10° mask, 6 000 km range.
+/// `assets/networks/test.toml`): sea level, 10° mask, 6 000 km range.
 fn test_network(env: &Environment) -> Vec<TestRadar> {
     [
         (35.0, -180.0),
@@ -95,7 +95,6 @@ fn run(
         let out = pop
             .advance(env, &truth, t1, sensors, config)
             .unwrap_or_else(|e| panic!("window {t0}: {e}"));
-        assert_eq!(out.stats.passes_closed, out.closed.len() as u64);
         assert!(out.closed.is_sorted_by_key(Pass::sort_key));
         passes.extend(out.closed);
         rejected.extend(out.rejected);

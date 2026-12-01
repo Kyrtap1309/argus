@@ -10,7 +10,7 @@ use crate::{Period, seconds, share, total, union};
 /// How much one sensor was used.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SensorMetrics {
-    /// The number of passes the sensor saw.
+    /// The number of the sensor's passes that overlap the run period.
     pub passes: usize,
     /// The union of the sensor's pass intervals, in seconds: time during
     /// which it saw at least one object.
@@ -24,11 +24,13 @@ pub(crate) fn sensor_use(data: &RunData, period: Period) -> BTreeMap<String, Sen
     let mut passes = vec![0usize; data.sensors.len()];
     let mut intervals: Vec<Vec<(i128, i128)>> = vec![Vec::new(); data.sensors.len()];
     for p in &data.passes {
+        // A pass outside the period counts nowhere, as in coverage.
+        let Some(iv) = period.clip(p.start, p.end) else {
+            continue;
+        };
         let i = usize::from(p.sensor.0);
-        if let Some(n) = passes.get_mut(i) {
+        if let (Some(n), Some(list)) = (passes.get_mut(i), intervals.get_mut(i)) {
             *n += 1;
-        }
-        if let (Some(list), Some(iv)) = (intervals.get_mut(i), period.clip(p.start, p.end)) {
             list.push(iv);
         }
     }

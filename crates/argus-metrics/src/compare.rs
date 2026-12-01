@@ -49,8 +49,8 @@ impl CompareRow {
 /// Reads one compared value from a class's metrics.
 type Getter = fn(&ClassMetrics) -> f64;
 
-/// The time-in-long-gaps share for the threshold `s`, or 0 if it is not
-/// reported (it always is).
+/// The time-in-long-gaps share for the threshold `s`; 0 if `compute` did
+/// not report it.
 fn over(c: &ClassMetrics, s: f64) -> f64 {
     c.gap_over_share
         .iter()

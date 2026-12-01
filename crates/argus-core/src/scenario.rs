@@ -76,11 +76,22 @@ pub enum TruthModel {
     Sgp4,
 }
 
+impl TruthModel {
+    /// The lower-case name used in files: `numerical` or `sgp4`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Numerical => "numerical",
+            Self::Sgp4 => "sgp4",
+        }
+    }
+}
+
 /// Engine tuning from the `[engine]` table (ADR 0013).
 ///
-/// The defaults equal `argus_astro`'s `EngineConfig::default()`; core
-/// cannot depend on astro, so the engine maps these and a test there pins
-/// them equal.
+/// `argus_astro`'s `EngineConfig` takes its defaults from [`defaults`] and
+/// its checks from [`EngineSettings::validate`], so a scenario that loads
+/// also runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EngineSettings {
     /// The length of an engine window.
@@ -122,6 +133,175 @@ impl Default for EngineSettings {
             peak_search: defaults::PEAK_SEARCH,
         }
     }
+}
+
+/// One of the durations of the `[engine]` table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineField {
+    /// `window`.
+    Window,
+    /// `step.leo`.
+    StepLeo,
+    /// `step.meo`.
+    StepMeo,
+    /// `step.geo`.
+    StepGeo,
+}
+
+impl EngineField {
+    /// The steps, in band order.
+    pub const STEPS: [Self; 3] = [Self::StepLeo, Self::StepMeo, Self::StepGeo];
+
+    /// The scenario key: `window`, `step.leo`, `step.meo` or `step.geo`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::StepLeo => "step.leo",
+            Self::StepMeo => "step.meo",
+            Self::StepGeo => "step.geo",
+        }
+    }
+
+    /// The name used in messages, such as `LEO step`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::StepLeo => "LEO step",
+            Self::StepMeo => "MEO step",
+            Self::StepGeo => "GEO step",
+        }
+    }
+}
+
+/// The longest sample step, a day: windows are sampled on a millisecond
+/// grid, and a coarser step would miss whole passes anyway.
+pub const MAX_STEP_MS: i64 = 86_400_000;
+
+/// One thing wrong with [`EngineSettings`].
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum EngineSettingsProblem {
+    /// A duration is zero, negative, NaN or infinite.
+    #[error("{} {value} s is not positive", field.name())]
+    NotPositive {
+        /// The duration.
+        field: EngineField,
+        /// Its value in seconds.
+        value: f64,
+    },
+    /// A duration is not a whole number of milliseconds, the resolution of
+    /// the sample grid.
+    #[error("{} {value} s is not a whole number of milliseconds", field.name())]
+    NotWholeMs {
+        /// The duration.
+        field: EngineField,
+        /// Its value in seconds.
+        value: f64,
+    },
+    /// A sample step is longer than a day.
+    #[error("{} {value} s is longer than a day", field.name())]
+    StepTooLong {
+        /// The step.
+        field: EngineField,
+        /// Its value in seconds.
+        value: f64,
+    },
+    /// The window is not a whole multiple of a step: the sample grid
+    /// restarts at every window, so it would drift.
+    #[error("window {window} s is not a whole multiple of the {} {step} s", field.name())]
+    NotMultiple {
+        /// The step.
+        field: EngineField,
+        /// The window in seconds.
+        window: f64,
+        /// The step in seconds.
+        step: f64,
+    },
+}
+
+impl EngineSettingsProblem {
+    /// The duration the problem is about; the step for
+    /// [`NotMultiple`](Self::NotMultiple).
+    #[must_use]
+    pub const fn field(&self) -> EngineField {
+        match self {
+            Self::NotPositive { field, .. }
+            | Self::NotWholeMs { field, .. }
+            | Self::StepTooLong { field, .. }
+            | Self::NotMultiple { field, .. } => *field,
+        }
+    }
+}
+
+impl EngineSettings {
+    /// The value of `field`.
+    #[must_use]
+    pub const fn get(&self, field: EngineField) -> Seconds {
+        match field {
+            EngineField::Window => self.window,
+            EngineField::StepLeo => self.step_leo,
+            EngineField::StepMeo => self.step_meo,
+            EngineField::StepGeo => self.step_geo,
+        }
+    }
+
+    /// Checks that the window and the steps are positive whole
+    /// milliseconds, every step is at most a day, and the window is a whole
+    /// multiple of each step.
+    ///
+    /// # Errors
+    ///
+    /// Every problem found: the window first, then each step.
+    pub fn validate(&self) -> Result<(), Vec<EngineSettingsProblem>> {
+        let mut problems = Vec::new();
+        let ms = |problems: &mut Vec<_>, field| {
+            let value = self.get(field).0;
+            if !(value.is_finite() && value > 0.0) {
+                problems.push(EngineSettingsProblem::NotPositive { field, value });
+                return None;
+            }
+            let ms = whole_ms(value);
+            if ms.is_none() {
+                problems.push(EngineSettingsProblem::NotWholeMs { field, value });
+            }
+            ms
+        };
+        let window = ms(&mut problems, EngineField::Window);
+        for field in EngineField::STEPS {
+            let Some(step) = ms(&mut problems, field) else {
+                continue;
+            };
+            let value = self.get(field).0;
+            if step > MAX_STEP_MS {
+                problems.push(EngineSettingsProblem::StepTooLong { field, value });
+            } else if let Some(window) = window
+                && window % step != 0
+            {
+                problems.push(EngineSettingsProblem::NotMultiple {
+                    field,
+                    window: self.window.0,
+                    step: value,
+                });
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+/// `seconds` in milliseconds, if it is a whole number of them (to 1 ns)
+/// small enough that `f64` holds every millisecond up to it.
+fn whole_ms(seconds: f64) -> Option<i64> {
+    let ms = seconds * 1000.0;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the range check bounds `ms`, and NaN fails it"
+    )]
+    ((ms - ms.round()).abs() < 1e-6 && ms.abs() < 9.0e15).then_some(ms.round() as i64)
 }
 
 /// The kind of a sensor.

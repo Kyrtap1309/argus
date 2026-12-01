@@ -27,6 +27,7 @@ pub use fetch::{
 };
 pub use http::{Http, HttpError, HttpResponse, UreqHttp};
 pub use manifest::{Manifest, PinnedFile};
+pub(crate) use snapshot::SNAPSHOT_DIR;
 pub use snapshot::{Snapshot, SnapshotKind, latest_snapshot, save_snapshot};
 pub(crate) use verify::sha256_bytes;
 pub use verify::{FileStatus, sha256_file, verify};

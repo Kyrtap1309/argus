@@ -2,8 +2,9 @@
 //!
 //! [`write_run`] writes
 //!
-//! - `run.json`, last, as the mark of a complete run: what was run ([`RunInfo`]), the simulated period and the
-//!   sensors in resolved form, so a report needs no scenario files;
+//! - `run.json`, last, as the mark of a complete run: what was run
+//!   ([`RunInfo`]), the simulated period and the sensors in resolved form,
+//!   so a report needs no scenario files;
 //! - `objects.parquet`: the population, one row per object, in NORAD id
 //!   order;
 //! - `passes.parquet`: every pass, in [`argus_core::pass::Pass::sort_key`]
@@ -26,7 +27,7 @@
 //! is a defect upstream and is reported as [`RunFileError::Unsorted`].
 //! [`read_run`] reads the first three back.
 
-mod json;
+pub(crate) mod json;
 mod parquet;
 
 use std::collections::BTreeSet;
@@ -34,9 +35,9 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use argus_core::Epoch;
 use argus_core::id::NoradId;
 use argus_core::run::{RunData, SensorRecord};
-use argus_core::{Duration, Epoch};
 use serde::{Deserialize, Serialize};
 
 use crate::scenario::Scenario;
@@ -60,6 +61,33 @@ pub const REPORT_HTML: &str = "report.html";
 /// The name of a comparison's metrics, written by
 /// [`crate::report::write_compare_report`].
 pub const COMPARISON_JSON: &str = "comparison.json";
+
+/// Every file a run directory can hold.
+pub const RUN_FILES: [&str; 7] = [
+    RUN_JSON,
+    OBJECTS_PARQUET,
+    PASSES_PARQUET,
+    TIMINGS_JSON,
+    METRICS_JSON,
+    REPORT_MD,
+    REPORT_HTML,
+];
+
+/// Whether `name` is one of [`RUN_FILES`] or the temporary file an
+/// interrupted write of one leaves behind.
+#[must_use]
+pub fn is_run_file(name: &str) -> bool {
+    RUN_FILES.contains(&name)
+        || name
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .and_then(|rest| rest.rsplit_once('.'))
+            .is_some_and(|(file, pid)| {
+                RUN_FILES.contains(&file)
+                    && !pid.is_empty()
+                    && pid.bytes().all(|b| b.is_ascii_digit())
+            })
+}
 
 /// The files derived from a run's results; [`write_run`] removes stale ones.
 const DERIVED: [&str; 3] = [METRICS_JSON, REPORT_MD, REPORT_HTML];
@@ -91,6 +119,30 @@ pub struct Timings {
     pub cpu: Option<String>,
     /// The operating system.
     pub os: String,
+}
+
+impl Timings {
+    /// The timings of a run on this machine.
+    #[must_use]
+    pub fn on_this_host(wall_s: f64, threads: usize) -> Self {
+        Self {
+            wall_s,
+            threads,
+            cpu: cpu_model(),
+            os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        }
+    }
+}
+
+/// The CPU model from `/proc/cpuinfo`, where readable.
+#[must_use]
+pub fn cpu_model() -> Option<String> {
+    let info = fs::read_to_string("/proc/cpuinfo").ok()?;
+    info.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim() == "model name")
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|model| !model.is_empty())
 }
 
 /// An error while writing or reading a run directory.
@@ -323,6 +375,7 @@ pub(crate) fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), Run
         || std::ffi::OsString::from("file"),
         std::ffi::OsStr::to_os_string,
     );
+    // `.<name>.<pid>.tmp`, as `is_run_file` expects.
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(&name);
     temp_name.push(format!(".{}.tmp", std::process::id()));
@@ -360,11 +413,5 @@ fn read_file(path: &Path) -> Result<Vec<u8>, RunFileError> {
 
 /// `time` as a file time: `i64` TAI nanoseconds since J1900.
 fn tai_ns(time: Epoch) -> Result<i64, RunFileError> {
-    i64::try_from(time.to_tai_duration().total_nanoseconds())
-        .map_err(|_| RunFileError::TimeOutOfRange { time })
-}
-
-/// The time of the file time `ns`.
-fn epoch(ns: i64) -> Epoch {
-    Epoch::from_tai_duration(Duration::from_total_nanoseconds(i128::from(ns)))
+    crate::time::file_time(time).ok_or(RunFileError::TimeOutOfRange { time })
 }

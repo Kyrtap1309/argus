@@ -209,7 +209,7 @@ fn window_is_deterministic_across_thread_counts() {
     let (out_4, pop_4) = run_window(&env, 4);
     println!("1 thread: {:?}; 4 threads: {:?}", out_1.stats, out_4.stats);
     assert_eq!(out_1, out_4);
-    assert!(out_1.stats.passes_closed > 0);
+    assert_ne!(out_1.closed.len(), 0);
     assert_ne!(out_1.started.len(), 0);
     assert_eq!(pop_1.rejected(), pop_4.rejected());
     assert_eq!(pop_1.objects().len(), pop_4.objects().len());
@@ -293,7 +293,7 @@ fn re_entering_objects_move_to_rejected_in_order() {
     assert_eq!(pop.objects().len(), 98);
     assert_eq!(pop.epoch(), t1);
     assert!(pop.objects().iter().all(|o| o.state.epoch == t1));
-    assert!(out.stats.samples > 0 && out.stats.passes_closed > 0);
+    assert!(out.stats.samples > 0 && !out.closed.is_empty());
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn sgp4_truth_samples_sgp4_in_gcrf() {
     let out = pop
         .advance_sgp4(&env, t1, &sites(&env), &EngineConfig::default())
         .unwrap();
-    assert!(out.stats.passes_closed > 0);
+    assert_ne!(out.closed.len(), 0);
     assert_eq!(out.stats.samples, 70 * 180 + 14 * 30 + 16 * 6);
     // Every surviving object ends on its SGP4 state at t1, in GCRF.
     let to_gcrf = env.teme_to_gcrf(t1).unwrap();

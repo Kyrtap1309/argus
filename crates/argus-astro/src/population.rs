@@ -8,6 +8,7 @@ use argus_core::frame::{Gcrf, Teme};
 use argus_core::id::NoradId;
 use argus_core::pass::{Pass, SensorIndex};
 use argus_core::position::Rotation;
+use argus_core::scenario::{EngineField, EngineSettings, defaults};
 use argus_core::sensor::Sensor;
 use argus_core::state::State;
 use argus_core::units::Seconds;
@@ -19,7 +20,7 @@ use crate::passes::{Finder, Node, ObjectPasses, OpenPass, SampleFrame, Station, 
 use crate::{AstroError, Environment, Sgp4};
 
 /// Mean motion above which an orbit counts as LEO (rev/day).
-const LEO_MIN_REV_PER_DAY: f64 = 11.25;
+pub const LEO_MIN_REV_PER_DAY: f64 = 11.25;
 /// Mean motion at or below which an orbit counts as GEO or higher (rev/day).
 const GEO_MAX_REV_PER_DAY: f64 = 1.1;
 /// An object below this geocentric radius has re-entered: the drag table
@@ -38,13 +39,13 @@ pub struct SampleSteps {
 }
 
 impl Default for SampleSteps {
-    /// 20 s, 120 s and 600 s (ADR 0013; LEO back to 20 s after the
-    /// public-network pass-loss measurement).
+    /// The scenario defaults: 20 s, 120 s and 600 s (ADR 0013).
     fn default() -> Self {
+        let seconds = |d: std::time::Duration| Seconds(d.as_secs_f64());
         Self {
-            leo: Seconds(20.0),
-            meo: Seconds(120.0),
-            geo: Seconds(600.0),
+            leo: seconds(defaults::STEP_LEO),
+            meo: seconds(defaults::STEP_MEO),
+            geo: seconds(defaults::STEP_GEO),
         }
     }
 }
@@ -80,89 +81,57 @@ pub struct EngineConfig {
 }
 
 impl Default for EngineConfig {
-    /// A 1 h window, the default steps, a 1 s tolerance and the peak
-    /// search on.
+    /// The scenario defaults (a 1 h window, the default steps and the peak
+    /// search on) and a 1 s tolerance.
     fn default() -> Self {
         Self {
-            window: Seconds(3600.0),
+            window: Seconds(defaults::WINDOW.as_secs_f64()),
             steps: SampleSteps::default(),
             tolerance: Seconds(1.0),
-            peak_search: true,
+            peak_search: defaults::PEAK_SEARCH,
         }
     }
 }
 
 impl EngineConfig {
-    /// Checks that every duration is positive, the window and the steps are
-    /// whole milliseconds, the window is a whole multiple of each step,
-    /// every step is at most a day, and the tolerance is at least 1 ms and at
-    /// most the smallest step.
+    /// Checks the window and the steps as a scenario's `[engine]` table is
+    /// checked ([`EngineSettings::validate`]), and that the tolerance is at
+    /// least 1 ms and at most the smallest step.
     ///
     /// # Errors
     ///
-    /// [`AstroError::InvalidInput`] naming the first value that fails.
+    /// [`AstroError::InvalidInput`] naming every window or step problem,
+    /// or else the tolerance problem.
     pub fn validate(&self) -> Result<(), AstroError> {
         let invalid = |message: String| Err(AstroError::InvalidInput { message });
-        let steps = [
-            ("LEO step", self.steps.leo),
-            ("MEO step", self.steps.meo),
-            ("GEO step", self.steps.geo),
-        ];
-        for (name, value) in [
-            ("window", self.window),
-            ("boundary tolerance", self.tolerance),
-        ]
-        .into_iter()
-        .chain(steps)
-        {
-            if !(value.0.is_finite() && value.0 > 0.0) {
-                return invalid(format!("{name} {} s is not positive", value.0));
-            }
-        }
-        let Some(window_ms) = whole_ms(self.window) else {
-            return invalid(format!(
-                "window {} s is not a whole number of milliseconds",
-                self.window.0
-            ));
+        let settings = EngineSettings {
+            window: self.window,
+            step_leo: self.steps.leo,
+            step_meo: self.steps.meo,
+            step_geo: self.steps.geo,
+            peak_search: self.peak_search,
         };
-        for (name, step) in steps {
-            let Some(ms) = whole_ms(step).filter(|_| step_ms(step).is_some()) else {
+        if let Err(problems) = settings.validate() {
+            let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            return invalid(text.join("; "));
+        }
+        let tolerance = self.tolerance.0;
+        if !(crate::passes::MIN_TOLERANCE_S..).contains(&tolerance) {
+            return invalid(format!(
+                "boundary tolerance {tolerance} s is below the 1 ms minimum"
+            ));
+        }
+        for field in EngineField::STEPS {
+            let step = settings.get(field).0;
+            if tolerance > step {
                 return invalid(format!(
-                    "{name} {} s is not a whole number of milliseconds between 1 ms and 1 day",
-                    step.0
-                ));
-            };
-            if window_ms % ms != 0 {
-                return invalid(format!(
-                    "window {} s is not a whole multiple of the {name} {} s",
-                    self.window.0, step.0
-                ));
-            }
-            if self.tolerance.0 < crate::passes::MIN_TOLERANCE_S {
-                return invalid(format!(
-                    "boundary tolerance {} s is below the 1 ms minimum",
-                    self.tolerance.0
-                ));
-            }
-            if self.tolerance.0 > step.0 {
-                return invalid(format!(
-                    "boundary tolerance {} s is longer than the {name} {} s",
-                    self.tolerance.0, step.0
+                    "boundary tolerance {tolerance} s is longer than the {} {step} s",
+                    field.name()
                 ));
             }
         }
         Ok(())
     }
-}
-
-/// `value` in milliseconds, if it is a whole number of them (to 1 ns).
-fn whole_ms(value: Seconds) -> Option<i64> {
-    let ms = value.0 * 1000.0;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the range check bounds `ms`, and NaN fails it"
-    )]
-    ((ms - ms.round()).abs() < 1e-6 && ms.abs() < 9.0e15).then_some(ms.round() as i64)
 }
 
 /// One propagated object.
@@ -205,8 +174,6 @@ pub struct WindowStats {
     /// The (object, sample time) pairs evaluated by objects that survived
     /// the window.
     pub samples: u64,
-    /// The passes that ended in the window (`WindowOutput::closed`).
-    pub passes_closed: u64,
 }
 
 /// What one window produced.
@@ -532,7 +499,6 @@ impl Population {
             }
         }
         out.closed.par_sort_by_cached_key(Pass::sort_key);
-        out.stats.passes_closed = out.closed.len() as u64;
         self.objects = kept;
         self.open = open;
         self.sgp4 = sgp4;

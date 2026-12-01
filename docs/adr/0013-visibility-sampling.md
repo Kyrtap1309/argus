@@ -24,9 +24,9 @@ As amended below; the amendments keep the history.
 - Between samples, interpolate the state by cubic Hermite **in GCRF**,
   from position and velocity at both ends, and rotate it to ITRF with the
   GCRF→ITRF rotation at the earlier sample turned about the Earth's
-  rotation axis at the Earth's rotation rate. Pass
-  boundaries are refined by bisection on that interpolant, not by new
-  propagation, to a fixed tolerance of 1 s.
+  rotation axis at the Earth's rotation rate. Pass boundaries are refined
+  by bisection on that interpolant, not by new propagation, to a fixed
+  tolerance of 1 s.
 - A peak search finds passes hidden between samples: on an interval where
   neither end is visible but the elevation rate rises at the start and
   falls at the end, a golden-section search finds the elevation maximum.
@@ -34,9 +34,6 @@ As amended below; the amendments keep the history.
   `[engine]` keys (spec §3.3); they change output bytes, so they are
   hashed with the scenario and are not command-line options. The boundary
   tolerance is not a scenario key: it is fixed at 1 s.
-- The LEO step was 20 s at first, became 40 s after the 2026-11-30
-  measurement and went back to 20 s after the 2026-12-01 re-measurement
-  with the public network (amendments below).
 
 ## Consequences
 
@@ -64,7 +61,7 @@ As amended below; the amendments keep the history.
     interval where neither end is visible but the elevation rate rises at
     the start and falls at the end, a golden-section search finds the
     elevation maximum; if it is visible, bisection gives the pass start and
-    end. It is the mitigation for the miss that Task 5 measures, and is
+    end. It mitigates the misses measured below and is
     switched by `peak_search` in the scenario. Refining the peak inside a
     known pass is a separate step.
   - Sample steps are chosen by mean-motion band: LEO above 11.25 rev/day,
@@ -129,14 +126,14 @@ As amended below; the amendments keep the history.
     misses 37 of 92 031 passes (0.040 %, shortest 2 s), B misses none. The
     peak search is what makes 40 s safe; a scenario that turns it off
     should also shorten the LEO step. The command then offers an 80 s C,
-    which also missed none at that size; it was not adopted, as the plan
-    allows one doubling and 80 s was not measured at full size.
-  - Scope: the result covers radars without sectors only. M1b Task 7
-    re-runs the measurement with the public network (sectors, optical
+    which also missed none at that size; it was not adopted because 80 s
+    was not measured at full size.
+  - Scope: the result covers radars without sectors only. The measurement
+    is to be repeated with the public network (sectors, optical
     sensors and their lighting constraint); if configuration B (default
     steps, peak search) then misses more than 0.1 %, the LEO default
     reverts to 20 s.
-- 2026-12-01: public-network re-measurement (M1b Task 8).
+- 2026-12-01: public-network re-measurement.
   - `cargo run --release -p xtask -- pass-loss --scenario
     assets/scenarios/baseline.toml` takes its sensors from the scenario
     through `argus_engine::build`, as a run builds them: the 12 sensors

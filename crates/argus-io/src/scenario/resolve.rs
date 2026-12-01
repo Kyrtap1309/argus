@@ -21,8 +21,9 @@ use super::schema::{
     RawSensorKind, RawTruthModel, Version,
 };
 use super::{
-    CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineSettings, PopulationFilter, SCHEMA_VERSION,
-    Scenario, SensorKind, SensorSpec, SensorSpecProblem, TruthModel, defaults, tai_ns,
+    CatalogRef, DEFAULT_SUN_ELEVATION_MAX, EngineField, EngineSettings, EngineSettingsProblem,
+    PopulationFilter, SCHEMA_VERSION, Scenario, SensorKind, SensorSpec, SensorSpecProblem,
+    TruthModel, defaults, tai_ns,
 };
 
 /// The `snapshot` value that names the bundled sample catalog.
@@ -187,7 +188,7 @@ fn catalog(file: &SourceFile, raw: RawCatalog) -> Result<CatalogRef, ScenarioErr
         }
         return Ok(CatalogRef::Sample);
     }
-    if snapshot.is_empty() || snapshot.contains(['/', '\\']) || snapshot == ".." {
+    if !crate::catalog::is_snapshot_name(snapshot) {
         return Err(ScenarioError::at(
             Kind::Catalog,
             format!("snapshot `{snapshot}` is not a file name"),
@@ -227,10 +228,43 @@ fn population(
     let Some(raw) = raw else {
         return Ok(PopulationFilter::default());
     };
+    // A filter that selects nothing is a mistake, not an empty run.
+    let empty = |what: &str, span: Range<usize>, label: &str, help: &str| {
+        ScenarioError::at(
+            Kind::EmptyPopulation,
+            format!("the population {what} selects no objects"),
+            file,
+            Some(span),
+            label,
+        )
+        .with_help(help)
+    };
+    let omit = "omit the key to select every object";
+    if let Some(classes) = &raw.classes
+        && classes.get_ref().is_empty()
+    {
+        return Err(empty("classes list", classes.span(), "empty list", omit));
+    }
+    if let Some(norad) = &raw.norad
+        && norad.get_ref().is_empty()
+    {
+        return Err(empty("norad list", norad.span(), "empty list", omit));
+    }
+    if let Some(limit) = &raw.limit
+        && *limit.get_ref() == 0
+    {
+        return Err(empty(
+            "limit 0",
+            limit.span(),
+            "zero",
+            "set a positive limit, or omit it",
+        ));
+    }
     let classes = raw
         .classes
         .map(|codes| {
             codes
+                .get_ref()
                 .iter()
                 .map(|code| {
                     OrbitClass::from_str(code.get_ref()).map_err(|err| {
@@ -255,8 +289,8 @@ fn population(
         classes,
         norad: raw
             .norad
-            .map(|ids| sorted(ids.into_iter().map(NoradId).collect())),
-        limit: raw.limit,
+            .map(|ids| sorted(ids.into_inner().into_iter().map(NoradId).collect())),
+        limit: raw.limit.map(Spanned::into_inner),
     })
 }
 
@@ -270,64 +304,138 @@ fn engine(file: &SourceFile, raw: Option<RawEngine>) -> Result<EngineSettings, S
     let Some(raw) = raw else {
         return Ok(EngineSettings::default());
     };
-    let given = |raw: Option<&Spanned<String>>, what: &str, default: Duration| {
-        raw.map_or(Ok((default, None)), |raw| {
-            positive_duration(file, raw, what).map(|d| (d, Some(raw.span())))
-        })
-    };
-    let (window, window_span) = given(raw.window.as_ref(), "engine window", defaults::WINDOW)?;
     let steps = raw.step.as_ref();
-    let bands = [
+    let given = [
+        (EngineField::Window, raw.window.as_ref(), defaults::WINDOW),
         (
-            "LEO",
+            EngineField::StepLeo,
             steps.and_then(|s| s.leo.as_ref()),
             defaults::STEP_LEO,
         ),
         (
-            "MEO",
+            EngineField::StepMeo,
             steps.and_then(|s| s.meo.as_ref()),
             defaults::STEP_MEO,
         ),
         (
-            "GEO",
+            EngineField::StepGeo,
             steps.and_then(|s| s.geo.as_ref()),
             defaults::STEP_GEO,
         ),
     ];
-    let mut parsed = [Duration::ZERO; 3];
-    for ((band, raw_step, default), slot) in bands.into_iter().zip(&mut parsed) {
-        let (step, step_span) = given(raw_step, &format!("{band} step"), default)?;
-        if window.as_nanos() % step.as_nanos() != 0 {
-            let message = format!(
-                "the engine window {} is not a whole number of {band} steps of {}",
-                duration::format(window),
-                duration::format(step)
-            );
-            let (span, label) = match (window_span.clone(), step_span) {
-                (Some(span), _) => (span, format!("not a multiple of the {band} step")),
-                (None, step_span) => (
-                    step_span.unwrap_or_default(),
-                    format!(
-                        "does not divide the default window of {}",
-                        duration::format(defaults::WINDOW)
-                    ),
-                ),
-            };
-            return Err(
-                ScenarioError::at(Kind::EngineWindow, message, file, Some(span), label)
-                    .with_help("choose sample steps that divide the window"),
-            );
-        }
-        *slot = step;
+    let mut values = Vec::with_capacity(given.len());
+    for (field, raw, default) in given {
+        values.push(match raw {
+            Some(raw) => EngineValue {
+                field,
+                duration: positive_duration(file, raw, &format!("engine {}", field.name()))?,
+                span: Some(raw.span()),
+            },
+            None => EngineValue {
+                field,
+                duration: default,
+                span: None,
+            },
+        });
     }
-    let [leo, meo, geo] = parsed;
-    Ok(EngineSettings {
-        window: Seconds(window.as_secs_f64()),
-        step_leo: Seconds(leo.as_secs_f64()),
-        step_meo: Seconds(meo.as_secs_f64()),
-        step_geo: Seconds(geo.as_secs_f64()),
+    let seconds = |field| Seconds(EngineValue::of(&values, field).duration.as_secs_f64());
+    let settings = EngineSettings {
+        window: seconds(EngineField::Window),
+        step_leo: seconds(EngineField::StepLeo),
+        step_meo: seconds(EngineField::StepMeo),
+        step_geo: seconds(EngineField::StepGeo),
         peak_search: raw.peak_search.unwrap_or(defaults::PEAK_SEARCH),
-    })
+    };
+    // The same checks as the engine's, so a scenario that loads also runs.
+    settings
+        .validate()
+        .map_err(|problems| engine_error(file, &problems, &values))?;
+    Ok(settings)
+}
+
+/// An `[engine]` duration as given, or its default.
+struct EngineValue {
+    field: EngineField,
+    duration: Duration,
+    /// Where it is written; `None` for a default.
+    span: Option<Range<usize>>,
+}
+
+impl EngineValue {
+    /// The value of `field`; [`engine`] gives every field one.
+    fn of(values: &[Self], field: EngineField) -> &Self {
+        values
+            .iter()
+            .find(|v| v.field == field)
+            .unwrap_or_else(|| unreachable!("every engine field has a value"))
+    }
+}
+
+/// One error for every `[engine]` problem, located like [`sensor_error`].
+/// Scenario durations are whole seconds, so they are written as in the
+/// file, such as `1h`.
+fn engine_error(
+    file: &SourceFile,
+    problems: &[EngineSettingsProblem],
+    values: &[EngineValue],
+) -> ScenarioError {
+    let window = EngineValue::of(values, EngineField::Window);
+    let window_text = duration::format(window.duration);
+    let text = |problem: &EngineSettingsProblem| {
+        let field = problem.field();
+        let value = duration::format(EngineValue::of(values, field).duration);
+        match problem {
+            EngineSettingsProblem::NotMultiple { .. } => format!(
+                "the engine window {window_text} is not a whole multiple of the {} {value}",
+                field.name()
+            ),
+            EngineSettingsProblem::StepTooLong { .. } => {
+                format!("the engine {} {value} is longer than a day", field.name())
+            }
+            _ => problem.to_string(),
+        }
+    };
+    // The location and label of a problem: a misfit step is marked at the
+    // window if the window is written, else at the step.
+    let place = |problem: &EngineSettingsProblem| {
+        let field = problem.field();
+        let span = EngineValue::of(values, field).span.clone();
+        match problem {
+            EngineSettingsProblem::NotMultiple { .. } => match &window.span {
+                Some(window) => (
+                    Some(window.clone()),
+                    format!("not a multiple of the {}", field.name()),
+                ),
+                None => (
+                    span,
+                    format!("does not divide the default window of {window_text}"),
+                ),
+            },
+            EngineSettingsProblem::StepTooLong { .. } => (span, "longer than a day".to_owned()),
+            EngineSettingsProblem::NotPositive { .. } => (span, "not positive".to_owned()),
+            EngineSettingsProblem::NotWholeMs { .. } => (span, "not whole milliseconds".to_owned()),
+        }
+    };
+    let message: Vec<String> = problems.iter().map(text).collect();
+    let (kind, help) = match problems.first() {
+        Some(EngineSettingsProblem::NotMultiple { .. }) => (
+            Kind::EngineWindow,
+            "choose sample steps that divide the window",
+        ),
+        Some(EngineSettingsProblem::StepTooLong { .. }) => {
+            (Kind::EngineStep, "choose sample steps of at most \"1d\"")
+        }
+        _ => (Kind::Duration, "write a positive whole number and a unit"),
+    };
+    let mut problems = problems.iter();
+    let (span, label) = problems.next().map_or((None, String::new()), &place);
+    let mut err = ScenarioError::at(kind, message.join("; "), file, span, label).with_help(help);
+    for problem in problems {
+        if let (Some(span), label) = place(problem) {
+            err = err.with_label(span, label);
+        }
+    }
+    err
 }
 
 /// A sensor and where its id is written.
@@ -397,8 +505,19 @@ fn sensors(
         }
     }
 
-    for exclude in excludes {
+    for (i, exclude) in excludes.iter().enumerate() {
         let id = exclude.get_ref();
+        if let Some(first) = excludes[..i].iter().find(|e| e.get_ref() == id) {
+            return Err(ScenarioError::at(
+                Kind::DuplicateExclude,
+                format!("exclude names `{id}` twice"),
+                main,
+                Some(exclude.span()),
+                "excluded again here",
+            )
+            .with_label(first.span(), "first excluded here")
+            .with_help("list each sensor once"));
+        }
         let Some(position) = placed.iter().position(|p| p.spec.id.0 == *id) else {
             return Err(ScenarioError::at(
                 Kind::UnknownExclude,
@@ -458,21 +577,13 @@ fn add(
 fn sensor(file: &SourceFile, raw: RawSensor) -> Result<(SensorSpec, Range<usize>), ScenarioError> {
     let id = raw.id.get_ref().clone();
     let spans = FieldSpans::of(&raw);
-    let (kind, sun_elevation_max) = match (raw.kind, raw.sun_elevation_max_deg) {
-        (RawSensorKind::Radar, Some(sun)) => {
-            return Err(ScenarioError::at(
-                Kind::SunElevationOnRadar,
-                format!("sensor `{id}`: sun_elevation_max_deg applies only to optical sensors"),
-                file,
-                Some(sun.span()),
-                "set on a radar",
-            )
-            .with_help("remove it, or set kind = \"optical\""));
-        }
-        (RawSensorKind::Radar, None) => (SensorKind::Radar, None),
-        (RawSensorKind::Optical, sun) => (
+    let sun = raw.sun_elevation_max_deg.map(|sun| Deg(sun.into_inner()));
+    // A radar keeps a given Sun limit so that the check below reports it.
+    let (kind, sun_elevation_max) = match raw.kind {
+        RawSensorKind::Radar => (SensorKind::Radar, sun),
+        RawSensorKind::Optical => (
             SensorKind::Optical,
-            Some(sun.map_or(DEFAULT_SUN_ELEVATION_MAX, |sun| Deg(*sun.get_ref()))),
+            Some(sun.unwrap_or(DEFAULT_SUN_ELEVATION_MAX)),
         ),
     };
     let span = raw.id.span();
@@ -590,9 +701,11 @@ fn sensor_error(
         Some(SensorSpecProblem::NonFinite { .. }) => Kind::NonFinite,
         Some(SensorSpecProblem::Latitude(_)) => Kind::Latitude,
         Some(SensorSpecProblem::Longitude(_)) => Kind::Longitude,
+        Some(SensorSpecProblem::SunElevationOnRadar) => Kind::SunElevationOnRadar,
         _ => Kind::SensorParameter,
     };
     let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    let on_radar = problems.contains(&SensorSpecProblem::SunElevationOnRadar);
     let mut problems = problems.iter();
     let first = problems.next();
     let mut err = ScenarioError::at(
@@ -611,6 +724,9 @@ fn sensor_error(
         if let Some(span) = spans.of_problem(problem) {
             err = err.with_label(span, label(problem));
         }
+    }
+    if on_radar {
+        err = err.with_help("remove sun_elevation_max_deg, or set kind = \"optical\"");
     }
     err
 }

@@ -34,8 +34,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use argus_core::Epoch;
-use argus_core::scenario::{PopulationFilter, TruthModel};
+use crate::time::utc;
+use argus_core::scenario::PopulationFilter;
 use argus_metrics::{ClassMetrics, CompareRow, Comparison, GapLengths, Metrics, compare};
 
 use crate::run::{
@@ -413,12 +413,7 @@ fn write_with_json(
         source,
     })?;
     let path = dir.join(json_name);
-    let mut json = serde_json::to_string_pretty(value).map_err(|source| RunFileError::Json {
-        path: path.clone(),
-        source,
-    })?;
-    json.push('\n');
-    write_file(&path, json)?;
+    write_file(&path, crate::run::json::pretty(&path, value)?)?;
     write_file(&dir.join(REPORT_MD), &report.markdown)?;
     write_file(&dir.join(REPORT_HTML), &report.html)
 }
@@ -591,8 +586,8 @@ fn warnings(a: &RunInfo, b: &RunInfo) -> Vec<String> {
     if sa.truth != sb.truth {
         out.push(format!(
             "The truth models differ: A propagates with {}, B with {}.",
-            truth(sa.truth),
-            truth(sb.truth)
+            sa.truth.name(),
+            sb.truth.name()
         ));
     }
     if sa.population != sb.population {
@@ -627,14 +622,6 @@ fn warnings(a: &RunInfo, b: &RunInfo) -> Vec<String> {
         ));
     }
     out
-}
-
-/// The name of a truth model, as written in a scenario.
-fn truth(model: TruthModel) -> &'static str {
-    match model {
-        TruthModel::Numerical => "numerical",
-        TruthModel::Sgp4 => "sgp4",
-    }
 }
 
 /// A population filter in words.
@@ -767,12 +754,6 @@ fn period(info: &RunInfo) -> String {
     )
 }
 
-/// `t` in UTC, ISO 8601 to the second (truncated).
-fn utc(t: Epoch) -> String {
-    let (year, month, day, hour, minute, second, _) = t.to_gregorian_utc();
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
 /// A share as a percentage to 0.1 %.
 fn percent(share: f64) -> String {
     if share.is_finite() {
@@ -877,13 +858,9 @@ fn edge_label(s: f64) -> String {
         clippy::cast_sign_loss,
         reason = "duration() accepted it: finite, non-negative, below 2^53"
     )]
-    let s = s.round() as u64;
-    match s {
+    match s.round() as u64 {
         0 => "0".to_owned(),
-        s if s % 86_400 == 0 => format!("{}d", s / 86_400),
-        s if s % 3_600 == 0 => format!("{}h", s / 3_600),
-        s if s % 60 == 0 => format!("{}m", s / 60),
-        s => format!("{s}s"),
+        s => crate::scenario::duration::format(std::time::Duration::from_secs(s)),
     }
 }
 

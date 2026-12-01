@@ -57,9 +57,8 @@ fn sgp4_state(c: &mut Criterion) {
     });
 }
 
-/// One LEO object (the ISS) over 1 h with the truth model, output on a
-/// 20 s grid (the LEO visibility step before ADR 0013's M1b measurement
-/// doubled it; kept so results stay comparable).
+/// One LEO object (the ISS) over 1 h with the truth model, output on the
+/// 20 s LEO visibility grid.
 fn truth_one_hour_leo(c: &mut Criterion, env: &Environment) {
     let (elements, sgp4) = iss();
     let t0 = sgp4.epoch();

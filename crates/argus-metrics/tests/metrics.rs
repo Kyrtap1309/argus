@@ -338,6 +338,22 @@ fn sensor_busy_time_is_a_union() {
 }
 
 #[test]
+fn sensor_counts_only_passes_in_the_period() {
+    // A pass wholly after the period counts neither as a pass nor as busy
+    // time; one that straddles the end counts once, clipped.
+    let data = run(
+        1000.0,
+        vec![object(1, OrbitClass::Leo)],
+        vec![sensor("A")],
+        vec![pass(1, 0, 900.0, 1100.0), pass(1, 0, 1200.0, 1300.0)],
+    );
+    let m = compute(&data);
+    let a = &m.sensors["A"];
+    assert_eq!(a.passes, 1);
+    assert!((a.busy_s - 100.0).abs() < 1e-9);
+}
+
+#[test]
 fn empty_run_has_no_nan() {
     let data = run(DAY_S, Vec::new(), Vec::new(), Vec::new());
     let m = compute(&data);

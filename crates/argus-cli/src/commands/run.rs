@@ -8,12 +8,9 @@ use argus_astro::Environment;
 use argus_core::Epoch;
 use argus_core::run::RunData;
 use argus_io::catalog::Catalog;
-use argus_io::data::{Manifest, locate, sha256_file};
-use argus_io::run::{
-    METRICS_JSON, OBJECTS_PARQUET, PASSES_PARQUET, REPORT_HTML, REPORT_MD, RUN_JSON, RunInfo,
-    TIMINGS_JSON, Timings, write_run,
-};
-use argus_io::scenario::{CatalogRef, Scenario};
+use argus_io::data::{Manifest, locate};
+use argus_io::run::{RUN_JSON, RunInfo, Timings, is_run_file, write_run};
+use argus_io::scenario::Scenario;
 use clap::Args;
 
 use super::{Global, Out};
@@ -21,10 +18,6 @@ use crate::error::CliError;
 
 /// The directory that holds the default output directories.
 const RUNS_DIR: &str = "runs";
-/// The file name recorded for the bundled sample catalog.
-const SAMPLE_FILE: &str = "celestrak-sample.json";
-/// The data directory's snapshot subdirectory.
-const SNAPSHOT_DIR: &str = "snapshots";
 
 /// `argus run …`.
 #[derive(Debug, Args)]
@@ -40,9 +33,9 @@ pub(crate) struct RunArgs {
     /// not depend on it.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     threads: Option<u16>,
-    /// Replace `--out` if it exists. Only an empty directory or an Argus
-    /// run directory (one with `run.json`) is replaced, never the current
-    /// directory or one containing it. The whole directory goes, including
+    /// Replace `--out` if it exists. Only an empty directory, an Argus run
+    /// directory (one with `run.json`) or what a failed run left is
+    /// replaced, never the current directory or one containing it. The whole directory goes, including
     /// any `compare-*` comparisons that `argus report` wrote into it.
     #[arg(long)]
     force: bool,
@@ -67,12 +60,9 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
     check_out(&out_dir, args.force)?;
 
     let data_dir = global.data_dir()?;
-    let (catalog, catalog_file) = load_catalog(&scenario.catalog, &data_dir)?;
+    let (catalog, catalog_file) = argus_io::catalog::resolve(&scenario.catalog, &data_dir)?;
     let files = locate(&data_dir, &Manifest::bundled())?;
-    let data_files = [&files.de440s, &files.pck, &files.earth_orientation]
-        .into_iter()
-        .map(|path| Ok((file_name(path), sha256_file(path)?)))
-        .collect::<Result<Vec<_>, CliError>>()?;
+    let data_files = files.hashes()?;
     if !global.quiet {
         eprintln!(
             "scenario {}: {}, {}; catalog {catalog_file}",
@@ -91,15 +81,10 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
         argus_version: env!("CARGO_PKG_VERSION").to_owned(),
         scenario,
         catalog_file,
-        catalog_sha256: catalog.sha256.clone(),
+        catalog_sha256: catalog.sha256,
         data_files,
     };
-    let timings = Timings {
-        wall_s,
-        threads,
-        cpu: cpu_model(),
-        os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-    };
+    let timings = Timings::on_this_host(wall_s, threads);
     let metrics = argus_metrics::compute(&data);
     let report = argus_io::report::render(&info, &metrics);
 
@@ -107,12 +92,11 @@ pub(crate) fn run(args: &RunArgs, global: Global<'_>) -> Result<ExitCode, CliErr
     write_run(&out_dir, &info, &data, &timings)?;
     argus_io::report::write_report(&out_dir, &metrics, &report)?;
 
-    let rejected = data.objects.iter().filter(|o| o.rejected.is_some()).count();
     let mut out = Out::new();
     out.line(format_args!("run directory: {}", out_dir.display()))?;
     out.line(format_args!(
-        "objects: {} ({rejected} rejected)",
-        data.objects.len()
+        "objects: {} ({} rejected)",
+        metrics.objects, metrics.rejected
     ))?;
     out.line(format_args!("passes: {}", data.passes.len()))?;
     out.line(format_args!(
@@ -155,49 +139,6 @@ fn simulate(
     }
 }
 
-/// The scenario's catalog and the file name recorded for it in `run.json`.
-///
-/// # Errors
-///
-/// [`CliError::SnapshotName`] if the snapshot is not a plain file name,
-/// [`CliError::MissingCatalogSnapshot`] if it is absent,
-/// [`CliError::Catalog`] if it cannot be loaded and
-/// [`CliError::CatalogHash`] if its SHA-256 differs from the scenario's.
-fn load_catalog(catalog: &CatalogRef, data_dir: &Path) -> Result<(Catalog, String), CliError> {
-    match catalog {
-        CatalogRef::Sample => {
-            let catalog = argus_io::catalog::bundled_sample()?;
-            let name = catalog
-                .path
-                .file_name()
-                .map_or_else(|| SAMPLE_FILE.to_owned(), |n| n.to_string_lossy().into());
-            Ok((catalog, name))
-        }
-        CatalogRef::Snapshot { file, sha256 } => {
-            // The scenario parser already refuses these; a scenario built
-            // in code must not reach outside the snapshot directory either.
-            if file.is_empty() || file.contains(['/', '\\']) || file == "." || file == ".." {
-                return Err(CliError::SnapshotName(file.clone()));
-            }
-            let path = data_dir.join(SNAPSHOT_DIR).join(file);
-            if !path.is_file() {
-                return Err(CliError::MissingCatalogSnapshot(path));
-            }
-            let catalog = argus_io::catalog::load(&path)?;
-            if let Some(expected) = sha256
-                && !expected.eq_ignore_ascii_case(&catalog.sha256)
-            {
-                return Err(CliError::CatalogHash {
-                    file: file.clone(),
-                    expected: expected.clone(),
-                    actual: catalog.sha256,
-                });
-            }
-            Ok((catalog, file.clone()))
-        }
-    }
-}
-
 /// Refuses an existing `dir` without `force`, and with `force` one that is
 /// neither empty nor a run directory, or that is the current directory or
 /// an ancestor of it. Touches nothing.
@@ -229,22 +170,9 @@ fn check_out(dir: &Path, force: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The files a run directory can hold, as `write_run` and the reports
-/// write them.
-const RUN_FILES: [&str; 7] = [
-    RUN_JSON,
-    OBJECTS_PARQUET,
-    PASSES_PARQUET,
-    TIMINGS_JSON,
-    METRICS_JSON,
-    REPORT_MD,
-    REPORT_HTML,
-];
-
 /// Whether `dir` is a real directory (not a symbolic link) that is empty,
 /// holds a `run.json`, or holds only what a failed run leaves behind:
-/// plain files named as run files or as their temporary files
-/// (`.<run file>.<digits>.tmp`).
+/// plain files that [`is_run_file`] accepts.
 fn replaceable(dir: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return false;
@@ -264,20 +192,6 @@ fn replaceable(dir: &Path) -> bool {
                 && entry.file_name().to_str().is_some_and(is_run_file)
         })
     })
-}
-
-/// Whether `name` is a run file or the temporary file of one.
-fn is_run_file(name: &str) -> bool {
-    RUN_FILES.contains(&name)
-        || name
-            .strip_prefix('.')
-            .and_then(|rest| rest.strip_suffix(".tmp"))
-            .and_then(|rest| rest.rsplit_once('.'))
-            .is_some_and(|(file, pid)| {
-                RUN_FILES.contains(&file)
-                    && !pid.is_empty()
-                    && pid.bytes().all(|b| b.is_ascii_digit())
-            })
 }
 
 /// Removes `dir` before the new run is written, if `--force` allows it.
@@ -322,22 +236,6 @@ fn slug(name: &str) -> String {
     } else {
         out
     }
-}
-
-/// The last component of `path`.
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-}
-
-/// The CPU model from `/proc/cpuinfo`, where readable.
-fn cpu_model() -> Option<String> {
-    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-    info.lines()
-        .filter_map(|line| line.split_once(':'))
-        .find(|(key, _)| key.trim() == "model name")
-        .map(|(_, value)| value.trim().to_owned())
-        .filter(|model| !model.is_empty())
 }
 
 /// The current time.
@@ -387,16 +285,6 @@ mod tests {
         assert!(replaceable(failed.path()));
         std::fs::create_dir(failed.path().join("timings.json")).unwrap();
         assert!(!replaceable(failed.path()), "a directory is not a run file");
-        for name in [
-            ".objects.parquet.tmp",
-            ".objects.parquet.12a.tmp",
-            ".other.json.1.tmp",
-            "objects.parquet.1.tmp",
-            "notes.txt",
-        ] {
-            assert!(!is_run_file(name), "{name}");
-        }
-        assert!(is_run_file(".run.json.7.tmp"));
         assert!(check_out(&dir.path().join("absent"), false).is_ok());
         assert!(matches!(
             check_out(dir.path(), false),

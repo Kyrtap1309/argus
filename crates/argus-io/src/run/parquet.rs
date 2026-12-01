@@ -23,7 +23,8 @@ use argus_core::pass::{Pass, SensorIndex};
 use argus_core::run::{ObjectRecord, SensorRecord};
 use argus_core::units::{Deg, Km};
 
-use super::{RunFileError, epoch, tai_ns};
+use super::{RunFileError, tai_ns};
+use crate::time::from_file_time as epoch;
 
 /// Rows per row group.
 const ROW_GROUP_ROWS: usize = 1_000_000;
