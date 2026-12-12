@@ -12,7 +12,7 @@ publish = false
 repository = "https://github.com/Kyrtap1309/argus"
 
 [workspace.dependencies]
-approx = "0.5.1"
+approx = "0.7.0"
 anise = { version = "0.10.6", default-features = false }
 assert_cmd = "2.2.2"
 cargo_metadata = "0.23.1"
